@@ -95,7 +95,7 @@
   }
 
   function getTotalPlots() {
-    return Math.max(1, (state.normalPlots || 0) + (state.fertilePlots || 0));
+    return Math.max(0, (state.normalPlots || 0) + (state.fertilePlots || 0));
   }
 
   function getEffectivePlotsForFertile() {
@@ -1010,6 +1010,7 @@
       let usedInitStock = false;
       let usedGrown = false;
       let usedMissingAux = false;
+      let missingAuxCount = 0;
 
       function getInit(id) {
         return (remInitInv[id] || 0) + (deltaInit[id] || 0);
@@ -1063,11 +1064,12 @@
           const runs = Math.ceil(short / outQ);
           const prevGrown = usedGrown;
           const prevPH = needPlotHours;
+          const prevMissing = missingAuxCount;
           for (const req of r.required || []) {
             if (!consume(req.id, Number(req.quantity || 1) * runs, depth + 1)) return false;
           }
           const leftover = runs * outQ - short;
-          if (leftover > 0) {
+          if (leftover > 0 && missingAuxCount === prevMissing) {
             if (usedGrown || needPlotHours > prevPH || prevGrown) addGrown(itemId, leftover);
             else addInit(itemId, leftover);
           }
@@ -1098,6 +1100,7 @@
         // 3. Auxiliary material (meat/eggs/milk/salt/sugar/flowers)
         if (!state.recLimitAux) {
           usedMissingAux = true;
+          missingAuxCount++;
           return true;
         }
         return false;
