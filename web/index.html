@@ -18,7 +18,8 @@
         </div>
       </div>
 
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" id="mainTabs">
+        <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
         <button class="tab active" data-tab="foods" role="tab" aria-selected="true">料理收益排行</button>
         <button class="tab" data-tab="crops" role="tab" aria-selected="false">作物与种子效率</button>
         <button class="tab" data-tab="market" role="tab" aria-selected="false">今日行商方案</button>
@@ -265,43 +266,65 @@
       <div class="plan-grid" id="marketPlanGrid"></div>
     </main>
 
-    <!-- Tab 4: 推荐种植方案（全局最优算法） -->
+    <!-- Tab 4: 推荐种植方案（边际收益贪心规划） -->
     <main class="view-pane" id="view-recommend">
       <div class="rec-controls">
         <div class="rec-ctrl-left">
           <div class="param-group">
-            <label class="param-label" for="recHoursInput">今日运转时长</label>
+            <label class="param-label" for="recHoursInput" title="今日预计运转时长（小时）">时长</label>
             <div class="num-stepper">
               <button type="button" data-step="-1" data-target="recHoursInput">−</button>
               <input id="recHoursInput" type="number" min="1" max="24" value="8" />
               <button type="button" data-step="1" data-target="recHoursInput">+</button>
-              <span class="unit">小时</span>
+              <span class="unit">h</span>
             </div>
           </div>
 
-          <select id="recTierMode" title="参与优化的料理品质档位">
-            <option value="all" selected>全部 1~5星 联合最优</option>
-            <option value="1">仅 普通 · 1星</option>
-            <option value="1-2">仅 1~2星（普通+优质）</option>
-            <option value="2">仅 优质 · 2星</option>
-            <option value="3">仅 卓越 · 3星</option>
+          <select id="recTierMode" title="参与优化的料理星级档位">
+            <option value="all" selected>1~5星 全部</option>
+            <option value="1">仅 1星·普通</option>
+            <option value="1-2">仅 1~2星</option>
+            <option value="2">仅 2星·优质</option>
+            <option value="3">仅 3星·卓越</option>
           </select>
 
-          <label class="rec-check">
+          <label class="rec-check" title="计入栗栗花商店每日限购种子">
             <input type="checkbox" id="chkRecDailyShop" checked />
-            <span>计入商店每日限购种子</span>
+            <span>含限购种子</span>
             <button type="button" class="info-bang-btn" data-open-seed-modal="1" title="查看所有种子每日限购数量">!</button>
           </label>
 
-          <label class="rec-check">
+          <label class="rec-check" title="优先利用已有作物/半成品库存">
             <input type="checkbox" id="chkRecUseStock" checked />
-            <span>优先利用已有作物/半成品库存</span>
+            <span>优先清库存</span>
           </label>
 
-          <label class="rec-check">
+          <label class="rec-check" title="辅助料（肉/蛋/奶/调料）受现有库存限制">
             <input type="checkbox" id="chkRecLimitAux" checked />
-            <span>辅助料受库存限制</span>
+            <span>限辅助料</span>
           </label>
+
+          <label class="rec-check rec-boost-only" title="勾选后仅以当前行商涨价的料理为烹饪目标">
+            <input type="checkbox" id="chkRecBoostedOnly" />
+            <span>只做涨价</span>
+          </label>
+
+          <span class="rec-divider" aria-hidden="true"></span>
+
+          <div class="rec-rarity-group" title="勾选后仅以所选稀有度料理为推荐计算目标">
+            <label class="rec-check rec-rarity-low" title="绿/蓝品质料理">
+              <input type="checkbox" id="chkRecRarityLow" checked />
+              <span>紫以下</span>
+            </label>
+            <label class="rec-check rec-rarity-purple" title="紫色品质料理">
+              <input type="checkbox" id="chkRecRarityPurple" checked />
+              <span>紫</span>
+            </label>
+            <label class="rec-check rec-rarity-gold" title="金色品质料理">
+              <input type="checkbox" id="chkRecRarityGold" checked />
+              <span>金</span>
+            </label>
+          </div>
         </div>
       </div>
 

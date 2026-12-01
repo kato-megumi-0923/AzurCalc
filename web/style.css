@@ -54,13 +54,30 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 .brand-sub { font-size: 11.5px; color: var(--muted); }
 
 .tabs {
+  position: relative;
   display: inline-flex;
   background: #e6ece2;
   padding: 3px;
   border-radius: 11px;
   gap: 3px;
 }
+.tab-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 1px 5px rgba(32, 51, 46, 0.12);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+  transition: transform var(--spring-dur, 340ms) var(--spring-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+              width var(--spring-dur, 340ms) var(--spring-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
 .tab {
+  position: relative;
+  z-index: 1;
   border: 0;
   background: transparent;
   padding: 6px 14px;
@@ -70,13 +87,17 @@ input:focus-visible, select:focus-visible, button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background 160ms ease, color 160ms ease;
+  transition: color 180ms ease;
 }
 .tab:hover { color: var(--ink); }
 .tab.active {
   background: var(--paper);
   color: var(--forest);
   box-shadow: 0 1px 4px rgba(32, 51, 46, 0.1);
+}
+.tabs.has-indicator .tab.active {
+  background: transparent;
+  box-shadow: none;
 }
 .tab-badge {
   background: var(--forest);
@@ -927,6 +948,28 @@ input:focus-visible, select:focus-visible, button:focus-visible {
   background: linear-gradient(90deg, #2a594c, #498f79);
   border-radius: 999px;
 }
+.rec-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+  margin: 0 2px;
+}
+.rec-rarity-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--paper-soft);
+  border: 1px solid var(--line);
+}
+.rec-rarity-low span { color: #36658a; font-weight: 600; }
+.rec-rarity-purple span { color: #7c3aed; font-weight: 600; }
+.rec-rarity-gold span { color: #b7791f; font-weight: 700; }
+.rec-rarity-purple input { accent-color: #7c3aed; }
+.rec-rarity-gold input { accent-color: #c6861e; }
+.rec-boost-only span { color: #b45309; font-weight: 600; }
+.rec-boost-only input { accent-color: #d97706; }
 .rec-meta-row {
   display: flex;
   flex-wrap: wrap;

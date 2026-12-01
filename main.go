@@ -22,6 +22,7 @@ var frontend embed.FS
 type UserSettings struct {
 	NormalPlots     int                `json:"normalPlots"`
 	FertilePlots    int                `json:"fertilePlots"`
+	PlotsSet        bool               `json:"plotsSet,omitempty"`
 	FarmSpeedPct    float64            `json:"farmSpeedPct"`
 	PlantPioneerPct float64            `json:"plantPioneerPct"`
 	WaterPioneerPct float64            `json:"waterPioneerPct"`
@@ -38,6 +39,9 @@ type UserSettings struct {
 	MarketBoosts    map[string]float64 `json:"marketBoosts"`
 	Favorites       []string           `json:"favorites"`
 	Inventory       map[string]int     `json:"inventory"`
+	RecRarities     []string           `json:"recRarities"`
+	RecRaritiesSet  bool               `json:"recRaritiesSet,omitempty"`
+	RecBoostedOnly  bool               `json:"recBoostedOnly,omitempty"`
 }
 
 type SettingsService struct{}
@@ -91,7 +95,7 @@ func (SettingsService) Load() (UserSettings, error) {
 	if loaded.FertilePlots < 0 {
 		loaded.FertilePlots = 0
 	}
-	if loaded.NormalPlots == 0 && loaded.FertilePlots == 0 {
+	if !loaded.PlotsSet && loaded.NormalPlots == 0 && loaded.FertilePlots == 0 {
 		loaded.NormalPlots = defaults.NormalPlots
 	}
 	if loaded.MarketBoosts == nil {

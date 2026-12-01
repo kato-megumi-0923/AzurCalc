@@ -61,6 +61,10 @@
     recIncludeDailyShop: true,
     recUseStock: true,
     recLimitAux: true,
+    recBoostedOnly: false,
+    recRarityLow: true,
+    recRarityPurple: true,
+    recRarityGold: true,
   };
 
   const $ = id => document.getElementById(id);
@@ -137,8 +141,8 @@
   }
 
   function getSeedEffectiveCostFactor() {
-    // With p% chance not to consume a seed, each planted plot consumes (1 - p) seeds on average
-    return Math.max(0.5, 1 - Number(state.seedSavePct || 0) / 100);
+    // With p% chance not to consume a seed (up to 80%), each planted plot consumes (1 - p) seeds on average
+    return Math.max(0.2, 1 - Number(state.seedSavePct || 0) / 100);
   }
 
   function effectiveSeedMetrics(seed) {
@@ -916,17 +920,24 @@
     });
   }
 
-  // ===== Tab 4: Global Optimal Planting & Cooking Recommender =====
+  // ===== Tab 4: Marginal-Profit Greedy Planting & Cooking Recommender =====
   function computeRecommendedPlan() {
-    const totalPlots = getTotalPlots();
+    const totalPlots = Math.max(0, (state.normalPlots || 0) + (state.fertilePlots || 0));
+    const planMinutes = state.planHours * 60;
     const budgetPlotHours = totalPlots * state.planHours;
+    const cookYieldMult = getCookOutputMultiplier();
 
-    // Initialize mutable resource pools
-    const remInv = {};
-    if (state.recUseStock) {
-      for (const [k, v] of Object.entries(state.inventory)) {
-        if (v > 0) remInv[k] = Number(v);
-      }
+    // Separate initial stock from newly grown/milled surplus so "纯库存直做" only counts initial stock.
+    // When recUseStock is false, skip existing crops & semi-finished goods,
+    // while keeping auxiliary materials (meat/eggs/milk/condiments) so recLimitAux still sees real aux inventory.
+    const remInitInv = {};
+    const remGrownInv = {};
+    for (const [k, v] of Object.entries(state.inventory)) {
+      if (v <= 0) continue;
+      const it = itemsById.get(k);
+      const kind = it ? classifyItem(it) : "material";
+      if (!state.recUseStock && (kind === "crop" || kind === "semi")) continue;
+      remInitInv[k] = Number(v);
     }
 
     const seedById = new Map(analyzedSeeds.map(s => [s.id, s]));
@@ -942,9 +953,14 @@
       remSeeds[s.id] = Math.floor((owned + daily) / saveDiv);
     }
 
-    // Filter eligible dishes by tier mode
+    // Filter eligible dishes by tier mode, boosted-only & rarity checkboxes
     const candidates = analyzedFoods.filter(f => {
       if (f.effectivePrice <= 0 || !f.recipes || !f.recipes.length) return false;
+      if (state.recBoostedOnly && !(f.effectivePrice > Number(f.sellPrice || 0) + 1e-6)) return false;
+      const r = Number(f.rarity || 0);
+      if (r <= 3 && !state.recRarityLow) return false;
+      if (r === 4 && !state.recRarityPurple) return false;
+      if (r >= 5 && !state.recRarityGold) return false;
       if (state.recTierMode === "1" && f.tierLevel !== 1) return false;
       if (state.recTierMode === "2" && f.tierLevel !== 2) return false;
       if (state.recTierMode === "3" && f.tierLevel !== 3) return false;
@@ -952,80 +968,136 @@
       return true;
     });
 
+    // Discrete per-plot remaining time (in minutes) so 2 plots × 3h can fit at most 2 plantings of a 2h crop
+    const plotRemMin = new Float64Array(totalPlots);
+    plotRemMin.fill(planMinutes);
     let remPlotHours = budgetPlotHours;
-    const dishCounts = new Map();       // dishId -> qty
-    const dishStockOnly = new Map();    // dishId -> qty made purely from existing stock (0 plot-hours)
-    const plantedSeeds = new Map();     // seedId -> count of seeds planted
-    const plotHoursBySeed = new Map();  // seedId -> plot-hours allocated
 
-    // Simulate making 1 portion of dish `f` against current pools without mutating them
+    const dishCrafts = new Map();           // dishId -> number of crafts
+    const dishStockOnlyCrafts = new Map();  // dishId -> crafts made 100% from initial inventory (no missing aux)
+    const dishFarmCrafts = new Map();       // dishId -> crafts that used new planting or newly grown surplus
+    const dishMissingAuxCrafts = new Map(); // dishId -> crafts that skipped missing aux (when !recLimitAux)
+    const plantedSeeds = new Map();         // seedId -> count of plantings
+    const plotHoursBySeed = new Map();      // seedId -> plot-hours allocated
+
+    function allocatePlots(workPlots, count, growMin) {
+      for (let i = 0; i < count; i++) {
+        let bestIdx = -1;
+        let bestRem = -1;
+        for (let p = 0; p < workPlots.length; p++) {
+          const r = workPlots[p];
+          if (r + 1e-6 >= growMin && r > bestRem) {
+            bestRem = r;
+            bestIdx = p;
+          }
+        }
+        if (bestIdx < 0) return false;
+        workPlots[bestIdx] = Math.max(0, workPlots[bestIdx] - growMin);
+      }
+      return true;
+    }
+
+    // Simulate making 1 craft of dish `f` against current pools without mutating them
     function trySimulateOne(f) {
       const rec = f.recipes[0];
-      const deltaInv = {};      // itemId -> net change
-      const deltaSeeds = {};    // seedId -> seeds consumed
+      const deltaInit = {};
+      const deltaGrown = {};
+      const deltaSeeds = {};
+      const queriedInit = new Set();
+      let workPlots = null;
       let needPlotHours = 0;
       let stockValUsed = 0;
+      let usedInitStock = false;
+      let usedGrown = false;
+      let usedMissingAux = false;
 
-      function getInv(id) {
-        return (remInv[id] || 0) + (deltaInv[id] || 0);
+      function getInit(id) {
+        return (remInitInv[id] || 0) + (deltaInit[id] || 0);
       }
-      function addInv(id, delta) {
-        deltaInv[id] = (deltaInv[id] || 0) + delta;
+      function getGrown(id) {
+        return (remGrownInv[id] || 0) + (deltaGrown[id] || 0);
+      }
+      function addInit(id, delta) {
+        deltaInit[id] = (deltaInit[id] || 0) + delta;
+      }
+      function addGrown(id, delta) {
+        deltaGrown[id] = (deltaGrown[id] || 0) + delta;
       }
       function getSeed(sid) {
         return (remSeeds[sid] || 0) - (deltaSeeds[sid] || 0);
       }
 
       function consume(itemId, qty, depth = 0) {
-        const have = getInv(itemId);
-        if (have >= qty) {
-          addInv(itemId, -qty);
-          const it = itemsById.get(itemId);
-          if (it) stockValUsed += qty * Math.max(1, Number(it.sellPrice || 1));
-          return true;
-        }
         let short = qty;
-        if (have > 0) {
-          addInv(itemId, -have);
-          const it = itemsById.get(itemId);
-          if (it) stockValUsed += have * Math.max(1, Number(it.sellPrice || 1));
-          short -= have;
+        const it = itemsById.get(itemId);
+        queriedInit.add(itemId);
+
+        // 0a. Consume from initial inventory first
+        const haveInit = getInit(itemId);
+        if (haveInit > 0) {
+          const take = Math.min(haveInit, short);
+          addInit(itemId, -take);
+          usedInitStock = true;
+          if (it) stockValUsed += take * Math.max(1, Number(it.sellPrice || 1));
+          short -= take;
+          if (short <= 1e-9) return true;
         }
-        const item = itemsById.get(itemId);
-        if (!item || depth > 4) return false;
+
+        // 0b. Consume from newly grown/milled surplus
+        const haveGrown = getGrown(itemId);
+        if (haveGrown > 0) {
+          const take = Math.min(haveGrown, short);
+          addGrown(itemId, -take);
+          usedGrown = true;
+          if (it) stockValUsed += take * Math.max(1, Number(it.sellPrice || 1));
+          short -= take;
+          if (short <= 1e-9) return true;
+        }
+
+        if (!it || depth > 4) return false;
 
         // 1. Craftable semi-finished (e.g. flour, sauce, mash)
-        if (item.recipes && item.recipes.length > 0) {
-          const r = item.recipes[0];
+        if (it.recipes && it.recipes.length > 0) {
+          const r = it.recipes[0];
           const outQ = Number(r.quantity || 1);
           const runs = Math.ceil(short / outQ);
+          const prevGrown = usedGrown;
+          const prevPH = needPlotHours;
           for (const req of r.required || []) {
             if (!consume(req.id, Number(req.quantity || 1) * runs, depth + 1)) return false;
           }
           const leftover = runs * outQ - short;
-          if (leftover > 0) addInv(itemId, leftover);
+          if (leftover > 0) {
+            if (usedGrown || needPlotHours > prevPH || prevGrown) addGrown(itemId, leftover);
+            else addInit(itemId, leftover);
+          }
           return true;
         }
 
-        // 2. Farm crop -> plant seeds
-        const seedPick = pickBestSeedForItem(item);
+        // 2. Farm crop -> plant seeds on discrete plots
+        const seedPick = pickBestSeedForItem(it);
         if (seedPick) {
           const sid = seedPick.seed.id;
           const sInfo = seedById.get(sid);
           if (!sInfo || sInfo.effYield <= 0 || sInfo.effGrowMin <= 0) return false;
+          if (sInfo.effGrowMin > planMinutes + 1e-6) return false;
           const seedsNeeded = Math.ceil(short / sInfo.effYield);
           if (getSeed(sid) < seedsNeeded) return false;
           const ph = seedsNeeded * (sInfo.effGrowMin / 60);
           if (needPlotHours + ph > remPlotHours + 1e-6) return false;
+          if (!workPlots) workPlots = new Float64Array(plotRemMin);
+          if (!allocatePlots(workPlots, seedsNeeded, sInfo.effGrowMin)) return false;
           deltaSeeds[sid] = (deltaSeeds[sid] || 0) + seedsNeeded;
           needPlotHours += ph;
+          usedGrown = true;
           const harvested = seedsNeeded * sInfo.effYield;
-          if (harvested > short) addInv(itemId, harvested - short);
+          if (harvested > short) addGrown(itemId, harvested - short);
           return true;
         }
 
         // 3. Auxiliary material (meat/eggs/milk/salt/sugar/flowers)
         if (!state.recLimitAux) {
+          usedMissingAux = true;
           return true;
         }
         return false;
@@ -1035,85 +1107,151 @@
         if (!consume(req.id, Number(req.quantity || 1), 0)) return null;
       }
 
+      // Guard against infinite phantom crafts when recLimitAux is disabled and a dish consumes 0 plots & 0 real stock
+      if (needPlotHours <= 1e-6 && !usedInitStock && !usedGrown) return null;
+
+      const outQ = Number(rec.quantity || 1);
+      const craftValue = f.effectivePrice * outQ * cookYieldMult;
+      const usesFarm = needPlotHours > 1e-6 || usedGrown;
+      const isStockOnly = !usesFarm && !usedMissingAux;
+
       let score;
       if (needPlotHours <= 1e-6) {
-        // Pure-stock profit: prefer highest coin-per-stock-value ratio, tie-break by dish price
-        score = 1e9 + (stockValUsed > 0 ? (f.effectivePrice / stockValUsed) * 1000 : 0) + f.effectivePrice * 0.01;
+        // Pure-stock (or already-harvested surplus) profit: prefer highest coin-per-stock-value ratio
+        score = 1e9 + (stockValUsed > 0 ? (craftValue / stockValUsed) * 1000 : 0) + craftValue * 0.01;
       } else {
-        score = f.effectivePrice / needPlotHours;
+        score = craftValue / needPlotHours;
       }
-      return { f, deltaInv, deltaSeeds, needPlotHours, score };
+      return { f, deltaInit, deltaGrown, deltaSeeds, queriedInit, workPlots, needPlotHours, usesFarm, isStockOnly, usedMissingAux, score };
     }
 
-    const MAX_ITERS = 1200;
+    const commitBatch = (sim, times) => {
+      for (const [k, d] of Object.entries(sim.deltaInit)) {
+        remInitInv[k] = Math.max(0, (remInitInv[k] || 0) + d * times);
+      }
+      for (const [k, d] of Object.entries(sim.deltaGrown)) {
+        remGrownInv[k] = Math.max(0, (remGrownInv[k] || 0) + d * times);
+      }
+      for (const [sid, cnt] of Object.entries(sim.deltaSeeds)) {
+        const totalCnt = cnt * times;
+        remSeeds[sid] = Math.max(0, (remSeeds[sid] || 0) - totalCnt);
+        plantedSeeds.set(sid, (plantedSeeds.get(sid) || 0) + totalCnt);
+        const sInfo = seedById.get(sid);
+        if (sInfo) {
+          plotHoursBySeed.set(sid, (plotHoursBySeed.get(sid) || 0) + totalCnt * (sInfo.effGrowMin / 60));
+        }
+      }
+      if (sim.workPlots && times === 1) {
+        plotRemMin.set(sim.workPlots);
+      }
+      remPlotHours = Math.max(0, remPlotHours - sim.needPlotHours * times);
+      dishCrafts.set(sim.f.id, (dishCrafts.get(sim.f.id) || 0) + times);
+      if (sim.isStockOnly) {
+        dishStockOnlyCrafts.set(sim.f.id, (dishStockOnlyCrafts.get(sim.f.id) || 0) + times);
+      }
+      if (sim.usesFarm) {
+        dishFarmCrafts.set(sim.f.id, (dishFarmCrafts.get(sim.f.id) || 0) + times);
+      }
+      if (sim.usedMissingAux) {
+        dishMissingAuxCrafts.set(sim.f.id, (dishMissingAuxCrafts.get(sim.f.id) || 0) + times);
+      }
+    };
+
+    const MAX_ITERS = 15000;
+    let truncated = false;
     for (let iter = 0; iter < MAX_ITERS; iter++) {
       let best = null;
+      const viableSims = [];
       for (const f of candidates) {
         const sim = trySimulateOne(f);
-        if (sim && (!best || sim.score > best.score)) {
-          best = sim;
+        if (sim) {
+          viableSims.push(sim);
+          if (!best || sim.score > best.score) best = sim;
         }
       }
       if (!best) break;
 
-      // Commit 1 portion (and fast-forward up to 5 identical portions if resources still plentiful)
-      const commitOne = sim => {
-        for (const [k, d] of Object.entries(sim.deltaInv)) {
-          remInv[k] = Math.max(0, (remInv[k] || 0) + d);
-        }
-        for (const [sid, cnt] of Object.entries(sim.deltaSeeds)) {
-          remSeeds[sid] = Math.max(0, (remSeeds[sid] || 0) - cnt);
-          plantedSeeds.set(sid, (plantedSeeds.get(sid) || 0) + cnt);
-          const sInfo = seedById.get(sid);
-          if (sInfo) {
-            plotHoursBySeed.set(sid, (plotHoursBySeed.get(sid) || 0) + cnt * (sInfo.effGrowMin / 60));
+      // Only O(1) batch non-farm steps with no leftover surplus AND zero overlap between
+      // best's consumed initial-inventory keys and ANY other viable candidate's queriedInit set.
+      // Because trySimulateOne(other) only depends on keys in other.queriedInit, disjointness guarantees
+      // batching produces the exact same sequence as step-by-step greedy.
+      let batch = 1;
+      const hasLeftover =
+        Object.values(best.deltaInit).some(d => d > 1e-9) ||
+        Object.values(best.deltaGrown).some(d => d > 1e-9);
+      if (!best.usesFarm && !hasLeftover) {
+        const consumedKeys = Object.entries(best.deltaInit)
+          .filter(([, d]) => d < -1e-9)
+          .map(([k]) => k);
+        const hasContention = viableSims.some(other => {
+          if (other === best) return false;
+          for (const k of consumedKeys) {
+            if (other.queriedInit.has(k)) return true;
           }
+          return false;
+        });
+        if (!hasContention && consumedKeys.length > 0) {
+          let cap = Infinity;
+          for (const k of consumedKeys) {
+            cap = Math.min(cap, Math.floor((remInitInv[k] || 0) / (-best.deltaInit[k])));
+          }
+          if (Number.isFinite(cap) && cap > 1) batch = cap;
         }
-        remPlotHours = Math.max(0, remPlotHours - sim.needPlotHours);
-        const outQ = Number(sim.f.recipes[0].quantity || 1);
-        dishCounts.set(sim.f.id, (dishCounts.get(sim.f.id) || 0) + outQ);
-        if (sim.needPlotHours <= 1e-6) {
-          dishStockOnly.set(sim.f.id, (dishStockOnly.get(sim.f.id) || 0) + outQ);
-        }
-      };
+      }
 
-      commitOne(best);
-      // Fast batching for identical-regime consecutive portions
-      for (let b = 0; b < 4; b++) {
-        const nextSim = trySimulateOne(best.f);
-        if (!nextSim || Math.abs(nextSim.score - best.score) > 1e-3) break;
-        commitOne(nextSim);
+      commitBatch(best, batch);
+
+      if (iter === MAX_ITERS - 1) {
+        truncated = candidates.some(f => Boolean(trySimulateOne(f)));
       }
     }
 
-    // Build output summaries
+    // Build output summaries (factoring in 料理达人 +10% expected output)
     let totalCoins = 0;
-    let totalDishes = 0;
+    let totalDishesRaw = 0;
     const dishList = [];
-    for (const [fid, qty] of dishCounts.entries()) {
+    for (const [fid, crafts] of dishCrafts.entries()) {
       const f = analyzedFoods.find(x => x.id === fid);
       if (!f) continue;
-      const revenue = qty * f.effectivePrice;
+      const outQ = Number(f.recipes[0].quantity || 1);
+      const stockOnlyCrafts = dishStockOnlyCrafts.get(fid) || 0;
+      const farmCrafts = dishFarmCrafts.get(fid) || 0;
+      const missingAuxCrafts = dishMissingAuxCrafts.get(fid) || 0;
+      const qty = Math.round(crafts * outQ * cookYieldMult * 10) / 10;
+      const stockOnlyQty = Math.round(stockOnlyCrafts * outQ * cookYieldMult * 10) / 10;
+      const farmQty = Math.round(farmCrafts * outQ * cookYieldMult * 10) / 10;
+      const missingAuxQty = Math.round(missingAuxCrafts * outQ * cookYieldMult * 10) / 10;
+      const revenue = Math.round(crafts * outQ * cookYieldMult * f.effectivePrice);
       totalCoins += revenue;
-      totalDishes += qty;
+      totalDishesRaw += crafts * outQ * cookYieldMult;
       dishList.push({
         food: f,
+        crafts,
+        stockOnlyCrafts,
+        farmCrafts,
+        missingAuxCrafts,
         qty,
-        stockOnlyQty: dishStockOnly.get(fid) || 0,
+        stockOnlyQty,
+        farmQty,
+        missingAuxQty,
         revenue,
       });
     }
     dishList.sort((a, b) => b.revenue - a.revenue);
+    const totalDishes = Math.round(totalDishesRaw * 10) / 10;
 
     let totalShopSeeds = 0;
     let totalShopCost = 0;
     const plantList = [];
+    const saveFactor = getSeedEffectiveCostFactor();
     for (const [sid, seedsUsed] of plantedSeeds.entries()) {
       const sInfo = seedById.get(sid);
       if (!sInfo) continue;
       const owned = ownedSeedById[sid] || 0;
-      const fromOwned = Math.min(seedsUsed, owned);
-      const fromShop = Math.max(0, seedsUsed - owned);
+      const dailyCap = state.recIncludeDailyShop ? Number(sInfo.dailyBuyLimit || 0) : 0;
+      const actualConsumed = Math.min(owned + dailyCap, Math.ceil(seedsUsed * saveFactor));
+      const fromOwned = Math.min(actualConsumed, owned);
+      const fromShop = Math.max(0, actualConsumed - owned);
       const shopPacks = fromShop > 0 ? Math.ceil(fromShop / 10) : 0;
       const shopCost = shopPacks * Number(sInfo.packPrice || 0);
       totalShopSeeds += fromShop;
@@ -1122,6 +1260,8 @@
       plantList.push({
         seed: sInfo,
         seedsUsed,
+        actualConsumed,
+        dailyCap,
         fromOwned,
         fromShop,
         shopPacks,
@@ -1142,12 +1282,13 @@
       totalShopCost,
       dishList,
       plantList,
+      truncated,
     };
   }
 
   function renderRecommendTab() {
     const plan = computeRecommendedPlan();
-    const totalPlots = getTotalPlots();
+    const totalPlots = Math.max(0, (state.normalPlots || 0) + (state.fertilePlots || 0));
     const pct = plan.budgetPlotHours > 0 ? Math.min(100, (plan.usedPlotHours / plan.budgetPlotHours) * 100) : 0;
 
     $("recTotalCoins").textContent = `${fmtNum(plan.totalCoins, 0)} 币`;
@@ -1160,11 +1301,13 @@
     $("recPlotPct").textContent = `${pct.toFixed(1)}% 利用率（${totalPlots} 块田 × ${state.planHours}h）`;
 
     $("recDishCount").textContent = `${plan.totalDishes.toLocaleString("zh-CN")} 份`;
-    $("recDishTypes").textContent = `共 ${plan.dishList.length} 道推荐料理`;
+    $("recDishTypes").textContent = plan.truncated
+      ? `共 ${plan.dishList.length} 道推荐料理（已达计算上限）`
+      : `共 ${plan.dishList.length} 道推荐料理`;
 
     $("recShopBuy").textContent = `${plan.totalShopSeeds.toLocaleString("zh-CN")} 粒`;
     $("recShopCost").textContent = plan.totalShopCost > 0
-      ? `栗栗花商店约花 ${plan.totalShopCost.toLocaleString("zh-CN")} 币`
+      ? `至少花 ${plan.totalShopCost.toLocaleString("zh-CN")} 币（日常建议商店全买）`
       : `现有种子库存已完全够用`;
 
     // Render left: Planting Allocation List
@@ -1178,7 +1321,9 @@
       for (const p of plan.plantList) {
         const sharePct = plan.budgetPlotHours > 0 ? Math.min(100, (p.plotHours / plan.budgetPlotHours) * 100) : 0;
         const shopTag = p.fromShop > 0
-          ? `<span class="rec-buy-tag">商店买 ${p.fromShop} 粒（${p.shopPacks}包 · ${p.shopCost}币）</span>`
+          ? (p.dailyCap > 0 && p.fromShop >= p.dailyCap
+              ? `<span class="rec-buy-tag">需补 ${p.fromShop} 粒 · 建议商店全买（${p.shopPacks}包 · ${p.shopCost}币）</span>`
+              : `<span class="rec-buy-tag">需补 ${p.fromShop} 粒（至少${p.shopPacks}包/${p.shopCost}币，建议商店全买）</span>`)
           : `<span class="pill pill-green">全部用库存</span>`;
         const card = document.createElement("div");
         card.className = "rec-item-card";
@@ -1196,7 +1341,7 @@
               </div>
             </div>
             <div style="text-align:right">
-              <div class="rate-val">播 ${p.seedsUsed} 粒</div>
+              <div class="rate-val">${p.actualConsumed < p.seedsUsed ? `播 ${p.seedsUsed} 次（实耗 ${p.actualConsumed} 粒）` : `播 ${p.seedsUsed} 粒`}</div>
               <div class="muted-val">占今日田力 ${sharePct.toFixed(0)}%</div>
             </div>
           </div>
@@ -1221,11 +1366,14 @@
     } else {
       for (const item of plan.dishList) {
         const f = item.food;
-        const fromFarmQty = item.qty - item.stockOnlyQty;
         const sourceBadges = [];
-        if (item.stockOnlyQty > 0) sourceBadges.push(`<span class="pill pill-green">纯库存直做 ${item.stockOnlyQty} 份</span>`);
-        if (fromFarmQty > 0) sourceBadges.push(`<span class="pill pill-blue">搭配新种 ${fromFarmQty} 份</span>`);
+        if (item.stockOnlyCrafts > 0) sourceBadges.push(`<span class="pill pill-green">纯库存直做 ${item.stockOnlyQty} 份</span>`);
+        if (item.farmCrafts > 0) sourceBadges.push(`<span class="pill pill-blue">搭配新种 ${item.farmQty} 份</span>`);
+        if (item.missingAuxCrafts > 0) sourceBadges.push(`<span class="pill pill-gold">缺辅助料 ${item.missingAuxQty} 份</span>`);
         if (f.marketMult > 1) sourceBadges.push(`<span class="pill pill-gold">${f.matchedTag} ×${f.marketMult}</span>`);
+        const craftText = state.techCookMaster
+          ? `做 <b>${item.crafts}</b> 次（期望 <b>${item.qty}</b> 份）× ${f.effectivePrice} 币`
+          : `做 <b>${item.qty}</b> 份 × ${f.effectivePrice} 币`;
 
         const card = document.createElement("div");
         card.className = "rec-item-card";
@@ -1244,7 +1392,7 @@
             </div>
             <div style="text-align:right">
               <div class="coin-val" style="font-size:15px">${fmtNum(item.revenue, 0)} 币</div>
-              <div class="muted-val">做 <b>${item.qty}</b> 份 × ${f.effectivePrice} 币</div>
+              <div class="muted-val">${craftText}</div>
             </div>
           </div>
         `;
@@ -1495,23 +1643,96 @@
     bar.textContent = msg;
   }
 
+  const TAB_ORDER = ["foods", "crops", "market", "recommend", "inventory"];
+
+  function getSpringMotion() {
+    const m = window.homesteadMotion;
+    if (m && m.snappy && Number(m.snappyDuration) > 0) {
+      return { easing: m.snappy, duration: Math.min(480, Math.max(220, Number(m.snappyDuration))) };
+    }
+    return { easing: "cubic-bezier(0.22, 1, 0.36, 1)", duration: 340 };
+  }
+
+  function initMotionVars() {
+    const m = getSpringMotion();
+    document.documentElement.style.setProperty("--spring-ease", m.easing);
+    document.documentElement.style.setProperty("--spring-dur", `${m.duration}ms`);
+  }
+
+  function updateTabIndicator(instant = false) {
+    const nav = $("mainTabs");
+    const ind = $("tabIndicator");
+    if (!nav || !ind) return;
+    const activeBtn = nav.querySelector(".tab.active");
+    if (!activeBtn) return;
+    if (instant) ind.style.transition = "none";
+    ind.style.width = `${activeBtn.offsetWidth}px`;
+    ind.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+    nav.classList.add("has-indicator");
+    if (instant) {
+      void ind.offsetWidth;
+      ind.style.transition = "";
+    }
+  }
+
+  function animateModalOpen(modalEl) {
+    if (!modalEl) return;
+    modalEl.hidden = false;
+    const card = modalEl.firstElementChild;
+    const m = getSpringMotion();
+    if (modalEl.animate) {
+      modalEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+    }
+    if (card && card.animate) {
+      card.animate(
+        [
+          { opacity: 0, transform: "translateY(10px) scale(0.96)" },
+          { opacity: 1, transform: "translateY(0px) scale(1)" },
+        ],
+        { duration: m.duration, easing: m.easing }
+      );
+    }
+  }
+
   function switchTab(tabName) {
+    const prevTab = state.tab;
+    const prevIdx = TAB_ORDER.indexOf(prevTab);
+    const nextIdx = TAB_ORDER.indexOf(tabName);
+    const dir = prevIdx >= 0 && nextIdx >= 0 && nextIdx !== prevIdx ? (nextIdx > prevIdx ? 1 : -1) : 0;
+
     state.tab = tabName;
     document.querySelectorAll(".tab").forEach(btn => {
       const on = btn.dataset.tab === tabName;
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-selected", String(on));
     });
+    updateTabIndicator(false);
+
+    let activePane = null;
     document.querySelectorAll(".view-pane").forEach(pane => {
-      pane.classList.toggle("active", pane.id === `view-${tabName}`);
+      const on = pane.id === `view-${tabName}`;
+      pane.classList.toggle("active", on);
+      if (on) activePane = pane;
     });
     renderCurrentTab();
+
+    if (activePane && dir !== 0 && activePane.animate) {
+      const m = getSpringMotion();
+      activePane.animate(
+        [
+          { opacity: 0.25, transform: `translateX(${dir * 18}px)` },
+          { opacity: 1, transform: "translateX(0px)" },
+        ],
+        { duration: m.duration, easing: m.easing }
+      );
+    }
   }
 
   function saveSettings() {
     const payload = {
       normalPlots: state.normalPlots,
       fertilePlots: state.fertilePlots,
+      plotsSet: true,
       farmSpeedPct: state.farmSpeedPct,
       plantPioneerPct: state.plantPioneerPct,
       waterPioneerPct: state.waterPioneerPct,
@@ -1528,6 +1749,13 @@
       marketBoosts: state.marketBoosts,
       favorites: Array.from(state.favorites),
       inventory: state.inventory,
+      recRarities: [
+        ...(state.recRarityLow ? ["low"] : []),
+        ...(state.recRarityPurple ? ["purple"] : []),
+        ...(state.recRarityGold ? ["gold"] : []),
+      ],
+      recRaritiesSet: true,
+      recBoostedOnly: state.recBoostedOnly,
     };
     try { localStorage.setItem("homestead-calc.settings.v2", JSON.stringify(payload)); } catch {}
     if (window.mygo && window.mygo.call) {
@@ -1546,7 +1774,7 @@
     if (loaded) {
       if (Number.isFinite(loaded.normalPlots) && loaded.normalPlots >= 0) state.normalPlots = loaded.normalPlots;
       if (Number.isFinite(loaded.fertilePlots) && loaded.fertilePlots >= 0) state.fertilePlots = loaded.fertilePlots;
-      if (state.normalPlots === 0 && state.fertilePlots === 0) state.normalPlots = 12;
+      if (!loaded.plotsSet && state.normalPlots === 0 && state.fertilePlots === 0) state.normalPlots = 12;
       if (Number.isFinite(loaded.plantPioneerPct)) state.plantPioneerPct = loaded.plantPioneerPct;
       if (Number.isFinite(loaded.waterPioneerPct)) state.waterPioneerPct = loaded.waterPioneerPct;
       if (Number.isFinite(loaded.waterSpeedPct)) state.waterSpeedPct = loaded.waterSpeedPct;
@@ -1562,6 +1790,13 @@
       if (loaded.marketBoosts && typeof loaded.marketBoosts === "object") state.marketBoosts = loaded.marketBoosts;
       if (Array.isArray(loaded.favorites)) state.favorites = new Set(loaded.favorites);
       if (loaded.inventory && typeof loaded.inventory === "object") state.inventory = loaded.inventory;
+      if (Array.isArray(loaded.recRarities) && (loaded.recRaritiesSet || loaded.recRarities.length > 0)) {
+        const set = new Set(loaded.recRarities);
+        state.recRarityLow = set.has("low");
+        state.recRarityPurple = set.has("purple");
+        state.recRarityGold = set.has("gold");
+      }
+      if (typeof loaded.recBoostedOnly === "boolean") state.recBoostedOnly = loaded.recBoostedOnly;
     }
     syncControlUi();
   }
@@ -1592,6 +1827,10 @@
     $("chkTechCookMaster").checked = state.techCookMaster;
     $("chkTechCookTool1").checked = state.techCookTool1;
     $("chkTechCookTool2").checked = state.techCookTool2;
+    if ($("chkRecRarityLow")) $("chkRecRarityLow").checked = state.recRarityLow;
+    if ($("chkRecRarityPurple")) $("chkRecRarityPurple").checked = state.recRarityPurple;
+    if ($("chkRecRarityGold")) $("chkRecRarityGold").checked = state.recRarityGold;
+    if ($("chkRecBoostedOnly")) $("chkRecBoostedOnly").checked = state.recBoostedOnly;
 
     const soilDesc = state.techSoilLevel === 2
       ? "土壤活性化 II（Lv.50）：收获成熟作物时，10% 概率额外获得 2 个该作物（取代 I 级，期望单次 +0.2 个）。"
@@ -1690,6 +1929,26 @@
       state.recLimitAux = e.target.checked;
       renderRecommendTab();
     });
+    $("chkRecBoostedOnly").addEventListener("change", e => {
+      state.recBoostedOnly = e.target.checked;
+      renderRecommendTab();
+      saveSettings();
+    });
+    $("chkRecRarityLow").addEventListener("change", e => {
+      state.recRarityLow = e.target.checked;
+      renderRecommendTab();
+      saveSettings();
+    });
+    $("chkRecRarityPurple").addEventListener("change", e => {
+      state.recRarityPurple = e.target.checked;
+      renderRecommendTab();
+      saveSettings();
+    });
+    $("chkRecRarityGold").addEventListener("change", e => {
+      state.recRarityGold = e.target.checked;
+      renderRecommendTab();
+      saveSettings();
+    });
 
     // Kibo & Tech Modal events
     const applyKiboChange = () => {
@@ -1697,7 +1956,7 @@
       recomputeAll();
       saveSettings();
     };
-    $("btnOpenKiboModal").addEventListener("click", () => { $("kiboModal").hidden = false; });
+    $("btnOpenKiboModal").addEventListener("click", () => { animateModalOpen($("kiboModal")); });
     $("btnCloseKiboModal").addEventListener("click", () => { $("kiboModal").hidden = true; });
     $("kiboModal").addEventListener("click", e => {
       if (e.target === $("kiboModal")) $("kiboModal").hidden = true;
@@ -1949,7 +2208,7 @@
       .map(t => `${t.seedName}（${t.unlock} · ${t.packPrice.toLocaleString("zh-CN")}币 · 限购${t.permanentLimit}棵）`)
       .join("；");
     $("seedTreeLimitNote").innerHTML = `<strong>果树永久限购：</strong>${treeSummary || "无"}`;
-    $("seedLimitModal").hidden = false;
+    animateModalOpen($("seedLimitModal"));
   }
 
   function closeSeedLimitModal() {
@@ -1957,7 +2216,10 @@
   }
 
   async function init() {
+    initMotionVars();
     bindEvents();
+    window.addEventListener("resize", () => updateTabIndicator(true));
+    requestAnimationFrame(() => updateTabIndicator(true));
     const resp = await fetch("./data/homestead_data.json");
     rawData = await resp.json();
     foodsById = new Map(rawData.foods.map(f => [f.id, f]));
@@ -1973,6 +2235,7 @@
     await loadSettings();
     renderMarketTags();
     recomputeAll();
+    requestAnimationFrame(() => updateTabIndicator(true));
   }
 
   init().catch(err => {
