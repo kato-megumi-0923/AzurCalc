@@ -364,7 +364,7 @@
       const satietyPerPlotHour = totalPlotHours > 0 && f.satiety > 0 ? f.satiety / totalPlotHours : 0;
       const isPureFarm = auxMap.size === 0 && totalPlotHours > 0;
       const inventoryCraftable = computeInventoryCraftable(f);
-      const inventoryValue = inventoryCraftable * effectivePrice;
+      const inventoryValue = Math.round(inventoryCraftable * expectedValuePerCraft);
 
       const row = {
         ...f,
@@ -608,8 +608,10 @@
     const effectiveQtyToFarm = deductInventory ? Math.max(0, plannerQty - f.inventoryCraftable) : plannerQty;
     const totalNeedPlotHours = f.totalPlotHours * effectiveQtyToFarm;
     const wallHoursForPlots = totalPlots > 0 ? totalNeedPlotHours / totalPlots : 0;
-    const totalCoins = f.effectivePrice * plannerQty;
+    const cookYieldMult = getCookOutputMultiplier();
+    const totalCoins = Math.round(f.effectivePrice * cookYieldMult * plannerQty);
     const totalCraft = f.totalCraftSec * plannerQty;
+    const seedCostFactor = getSeedEffectiveCostFactor();
 
     const cropSummaryHtml = f.crops.length
       ? f.crops.map(c => {
@@ -617,6 +619,7 @@
           const have = Number(state.inventory[c.id] || 0);
           const deficit = deductInventory ? Math.max(0, totalNeed - have) : totalNeed;
           const harvests = c.seedInfo && deficit > 0 ? Math.ceil(deficit / c.seedInfo.metrics.effYield) : 0;
+          const seedsNeeded = harvests > 0 ? Math.ceil(harvests * seedCostFactor) : 0;
           const extra = deductInventory && have > 0 ? `（已有 ${have}，还缺 <b>${Number(deficit.toFixed(1))}</b>）` : "";
           let seedNote = "";
           if (harvests > 0 && c.seedInfo) {
@@ -625,12 +628,13 @@
             const dailyLim = Number(c.seedInfo.seed.dailyBuyLimit || 0);
             const limBtn = `<button type="button" class="info-bang-btn" data-open-seed-modal="1" title="查看所有种子每日限购数量">!</button>`;
             const limTag = dailyLim > 0 ? ` · 日限购 ${dailyLim} 粒 ${limBtn}` : ` ${limBtn}`;
-            if (ownedSeeds >= harvests) {
-              seedNote = ` · 种子库存 <b>${ownedSeeds}</b> 粒（够用）${limTag}`;
+            const saveHint = seedsNeeded < harvests ? `（省种后实耗 ${seedsNeeded} 粒）` : "";
+            if (ownedSeeds >= seedsNeeded) {
+              seedNote = ` · 种子库存 <b>${ownedSeeds}</b> 粒（够用${saveHint}）${limTag}`;
             } else if (ownedSeeds > 0) {
-              seedNote = ` · 种子库存 <b>${ownedSeeds}</b> 粒（还缺 <b style="color:#b94a3e">${harvests - ownedSeeds}</b> 粒）${limTag}`;
+              seedNote = ` · 种子库存 <b>${ownedSeeds}</b> 粒（还缺 <b style="color:#b94a3e">${seedsNeeded - ownedSeeds}</b> 粒${saveHint}）${limTag}`;
             } else {
-              seedNote = ` · 需种子 <b>${harvests}</b> 粒${limTag}`;
+              seedNote = ` · 需种子 <b>${seedsNeeded}</b> 粒${saveHint}${limTag}`;
             }
           }
           return `<div class="tree-node-sub">• ${c.name}：共需 <b>${Number(totalNeed.toFixed(1))}</b> ${extra} → 需种 <b>${harvests}</b> 块田次${seedNote}</div>`;
@@ -867,11 +871,14 @@
       let maxDishesByDailySeeds = Infinity;
       let bottleneckCrop = "";
       let bottleneckLimit = 0;
+      const seedCostFactor = getSeedEffectiveCostFactor();
+      const cookYieldMult = getCookOutputMultiplier();
       for (const c of f.crops) {
         if (!c.seedInfo) continue;
         const lim = Number(c.seedInfo.seed.dailyBuyLimit || 0);
         if (lim > 0 && c.qty > 0) {
-          const maxCropPerDay = lim * c.seedInfo.metrics.effYield;
+          const maxPlantingsPerDay = Math.floor(lim / seedCostFactor);
+          const maxCropPerDay = maxPlantingsPerDay * c.seedInfo.metrics.effYield;
           const capDishes = maxCropPerDay / c.qty;
           if (capDishes < maxDishesByDailySeeds) {
             maxDishesByDailySeeds = capDishes;
@@ -881,10 +888,12 @@
         }
       }
       const isCapped = Number.isFinite(maxDishesByDailySeeds) && maxDishesByDailySeeds < theoreticalDishesPerDay;
-      const cappedDailyCoins = isCapped ? Math.floor(maxDishesByDailySeeds) * f.effectivePrice : dailyTotal;
+      const cappedCrafts = isCapped ? Math.floor(maxDishesByDailySeeds) : 0;
+      const cappedYield = Math.round(cappedCrafts * cookYieldMult * 10) / 10;
+      const cappedDailyCoins = isCapped ? Math.round(cappedCrafts * f.effectivePrice * cookYieldMult) : dailyTotal;
       const limitBannerHtml = isCapped
         ? `<div class="limit-warn">
-            <span>种子日限购瓶颈：${bottleneckCrop}（${bottleneckLimit}粒/天）最多产 ${Math.floor(maxDishesByDailySeeds)} 份 / ${fmtNum(cappedDailyCoins, 0)} 币</span>
+            <span>种子日限购瓶颈：${bottleneckCrop}（${bottleneckLimit}粒/天）最多产 ${cappedYield} 份 / ${fmtNum(cappedDailyCoins, 0)} 币</span>
             <button type="button" class="info-bang-btn" data-open-seed-modal="1" title="查看所有种子每日限购数量">!</button>
           </div>`
         : `<div class="limit-ok">
