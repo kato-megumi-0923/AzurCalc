@@ -72,6 +72,7 @@
     recRarityLow: true,
     recRarityPurple: true,
     recRarityGold: true,
+    inventoryJsonPath: "",
   };
 
   const $ = id => document.getElementById(id);
@@ -1552,8 +1553,105 @@
     });
   }
 
+  function importInventoryFromJSONText(rawText, sourceLabel = "JSON 文件") {
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (err) {
+      showInvStatus(`JSON 解析失败（${sourceLabel}）：${err.message || err}`);
+      return false;
+    }
+
+    const nextInv = {};
+    let scanned = 0;
+    let matched = 0;
+    const record = (rawId, rawQty) => {
+      const id = String(rawId ?? "").trim();
+      const qty = Math.floor(Number(rawQty || 0));
+      if (!id) return;
+      scanned++;
+      if (qty > 0 && itemsById.has(id)) {
+        nextInv[id] = (nextInv[id] || 0) + qty;
+        matched++;
+      }
+    };
+
+    if (Array.isArray(parsed)) {
+      for (const it of parsed) {
+        if (it && typeof it === "object") record(it.id ?? it.itemId ?? it.item_id, it.count ?? it.qty ?? it.quantity);
+      }
+    } else if (parsed && typeof parsed === "object") {
+      if (Array.isArray(parsed.items)) {
+        for (const it of parsed.items) {
+          if (it && typeof it === "object") record(it.id ?? it.itemId ?? it.item_id, it.count ?? it.qty ?? it.quantity);
+        }
+      } else if (parsed.inventory && typeof parsed.inventory === "object" && !Array.isArray(parsed.inventory)) {
+        for (const [k, v] of Object.entries(parsed.inventory)) record(k, v);
+      } else {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "number" || typeof v === "string") record(k, v);
+        }
+      }
+    }
+
+    if (matched === 0) {
+      showInvStatus(`未在 ${sourceLabel} 中匹配到任何家园食材/种子/素材 ID（共扫描 ${scanned} 条），请确认文件格式。`);
+      return false;
+    }
+
+    if (state.tab !== "inventory") switchTab("inventory");
+    state.inventory = nextInv;
+    recomputeAll();
+    saveSettings();
+    const kindCount = Object.keys(nextInv).length;
+    showInvStatus(`已从 ${sourceLabel} 精确同步 ${kindCount} 种家园素材（共扫描 ${scanned} 条，全量覆盖无误差）。`);
+    return true;
+  }
+
+  async function syncInventoryFromJSONPath() {
+    const p = ($("invJsonPathInput").value || "").trim().replace(/^"+|"+$/g, "");
+    state.inventoryJsonPath = p;
+    $("invJsonPathInput").value = p;
+    saveSettings();
+
+    if (!p) {
+      showInvStatus("请先在上方输入框粘贴本地 inventory.json 的完整路径，或直接点击「导入 JSON」选择文件。");
+      return;
+    }
+    if (!window.mygo || !window.mygo.call) {
+      showInvStatus("当前非桌面端运行环境，请改用「导入 JSON」按钮选择文件。");
+      return;
+    }
+
+    const btn = $("btnSyncInvJson");
+    btn.disabled = true;
+    try {
+      const raw = await window.mygo.call("InventoryService.ReadInventoryJSON", p);
+      importInventoryFromJSONText(raw, p);
+    } catch (err) {
+      showInvStatus(`读取本地 JSON 失败：${err.message || err}`);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function processImageFiles(files) {
-    const imgFiles = Array.from(files || []).filter(f => f && f.type && f.type.startsWith("image/"));
+    const allFiles = Array.from(files || []).filter(Boolean);
+    const jsonFile = allFiles.find(f =>
+      (f.name && f.name.toLowerCase().endsWith(".json")) ||
+      (f.type && f.type.includes("json"))
+    );
+    if (jsonFile) {
+      try {
+        const text = await jsonFile.text();
+        importInventoryFromJSONText(text, jsonFile.name || "inventory.json");
+      } catch (err) {
+        showInvStatus(`读取 ${jsonFile.name || "JSON"} 失败：${err.message || err}`);
+      }
+      return;
+    }
+
+    const imgFiles = allFiles.filter(f => f.type && f.type.startsWith("image/"));
     if (!imgFiles.length) return;
 
     if (!window.mygo || !window.mygo.call) {
@@ -1827,6 +1925,7 @@
       ],
       recRaritiesSet: true,
       recBoostedOnly: state.recBoostedOnly,
+      inventoryJsonPath: state.inventoryJsonPath,
     };
     try { localStorage.setItem("homestead-calc.settings.v2", JSON.stringify(payload)); } catch {}
     if (window.mygo && window.mygo.call) {
@@ -1871,6 +1970,7 @@
         state.recRarityGold = set.has("gold");
       }
       if (typeof loaded.recBoostedOnly === "boolean") state.recBoostedOnly = loaded.recBoostedOnly;
+      if (typeof loaded.inventoryJsonPath === "string") state.inventoryJsonPath = loaded.inventoryJsonPath;
     }
     syncControlUi();
   }
@@ -1905,6 +2005,7 @@
     if ($("chkRecRarityPurple")) $("chkRecRarityPurple").checked = state.recRarityPurple;
     if ($("chkRecRarityGold")) $("chkRecRarityGold").checked = state.recRarityGold;
     if ($("chkRecBoostedOnly")) $("chkRecBoostedOnly").checked = state.recBoostedOnly;
+    if ($("invJsonPathInput")) $("invJsonPathInput").value = state.inventoryJsonPath || "";
 
     const soilDesc = state.techSoilLevel === 2
       ? "土壤活性化 II（Lv.50）：收获成熟作物时，10% 概率额外获得 2 个该作物（取代 I 级，期望单次 +0.2 个）。"
@@ -2256,15 +2357,30 @@
     $("cropSortSelect").addEventListener("change", e => { state.cropSortKey = e.target.value; renderCropsTable(); });
     $("cropSearch").addEventListener("input", e => { state.cropSearch = e.target.value; renderCropsTable(); });
 
-    // Inventory upload, drag-drop & global Ctrl+V paste
+    // Inventory upload, drag-drop, JSON import & global Ctrl+V paste
     const dropzone = $("dropzone");
     const fileInput = $("invFileInput");
+    const jsonFileInput = $("invJsonFileInput");
     $("btnChooseFiles").addEventListener("click", e => { e.stopPropagation(); fileInput.click(); });
+    $("btnChooseJsonFile").addEventListener("click", e => { e.stopPropagation(); jsonFileInput.click(); });
     dropzone.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => {
       if (fileInput.files && fileInput.files.length) processImageFiles(fileInput.files);
       fileInput.value = "";
     });
+    jsonFileInput.addEventListener("change", () => {
+      if (jsonFileInput.files && jsonFileInput.files.length) processImageFiles(jsonFileInput.files);
+      jsonFileInput.value = "";
+    });
+    $("invJsonPathInput").addEventListener("change", e => {
+      state.inventoryJsonPath = (e.target.value || "").trim().replace(/^"+|"+$/g, "");
+      e.target.value = state.inventoryJsonPath;
+      saveSettings();
+    });
+    $("invJsonPathInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") syncInventoryFromJSONPath();
+    });
+    $("btnSyncInvJson").addEventListener("click", syncInventoryFromJSONPath);
 
     ["dragenter", "dragover"].forEach(ev => {
       dropzone.addEventListener(ev, e => { e.preventDefault(); dropzone.classList.add("dragover"); });

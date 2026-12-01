@@ -1000,6 +1000,44 @@ input:focus-visible, select:focus-visible, button:focus-visible {
   color: #6d28d9;
   background: #f8f5ff;
 }
+.dropzone-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.inv-json-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  flex: 0 0 auto;
+}
+.inv-json-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--forest);
+  white-space: nowrap;
+}
+.inv-json-input {
+  flex: 1 1 auto;
+  min-width: 180px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-soft);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.inv-json-input:focus {
+  outline: none;
+  border-color: var(--forest);
+  background: #fff;
+}
 .rec-meta-row {
   display: flex;
   flex-wrap: wrap;

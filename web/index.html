@@ -377,17 +377,21 @@
       </div>
     </main>
 
-    <!-- Tab 5: 我的库存（截图自动识别导入） -->
+    <!-- Tab 5: 我的库存（截图自动识别 / JSON 导入） -->
     <main class="view-pane" id="view-inventory">
       <div class="inv-top">
         <div class="dropzone" id="dropzone" tabindex="0">
-          <input type="file" id="invFileInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <input type="file" id="invFileInput" accept="image/png,image/jpeg,image/webp,.json,application/json" multiple hidden />
+          <input type="file" id="invJsonFileInput" accept=".json,application/json" hidden />
           <div class="dropzone-icon">📷</div>
           <div class="dropzone-copy">
-            <strong>拖入游戏背包截图 / 点击选择图片 / 直接按 Ctrl+V 粘贴截图</strong>
-            <span>纯本地离线识别，自动切格、匹配食材图标、识别 1~5 档品质星级与数量；支持一次导入多页滚动截图（重叠行自动去重覆盖）。</span>
+            <strong>拖入背包截图或 inventory.json / 点击选择文件 / 按 Ctrl+V 粘贴截图</strong>
+            <span>支持纯本地截图识别（多页自动去重），也支持直接拖入或一键读取本地导出的库存 JSON（按道具 ID 精确全量覆盖）。</span>
           </div>
-          <button type="button" class="btn-primary-sm" id="btnChooseFiles">选择截图文件</button>
+          <div class="dropzone-btns">
+            <button type="button" class="btn-primary-sm" id="btnChooseFiles">选择截图</button>
+            <button type="button" class="btn-ghost" id="btnChooseJsonFile" title="选择本地导出的 inventory.json 文件">导入 JSON</button>
+          </div>
         </div>
 
         <div class="inv-summary-card">
@@ -404,6 +408,12 @@
             <button type="button" class="btn-ghost" id="btnClearInventory">清空库存</button>
           </div>
         </div>
+      </div>
+
+      <div class="inv-json-bar">
+        <span class="inv-json-label">📄 本地 JSON 一键同步</span>
+        <input type="text" id="invJsonPathInput" class="inv-json-input" placeholder="粘贴本地 inventory.json 完整路径（如 E:\...\inventory.json），自动记住路径" />
+        <button type="button" class="btn-primary-sm" id="btnSyncInvJson">🔄 一键刷新 JSON 库存</button>
       </div>
 
       <div class="inv-status-bar" id="invStatusBar" hidden></div>
