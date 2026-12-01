@@ -270,6 +270,11 @@
     <main class="view-pane" id="view-recommend">
       <div class="rec-controls">
         <div class="rec-ctrl-left">
+          <div class="rec-day-tabs" id="recDayTabs" role="tablist" title="切换今日种植方案或明日 0~4 点抢跑备料（仅用现有种子库存）">
+            <button type="button" class="rec-day-tab active" data-day="today">☀️ 今日种植</button>
+            <button type="button" class="rec-day-tab" data-day="tomorrow">🌙 明日备料（0~4点）</button>
+          </div>
+
           <div class="param-group">
             <label class="param-label" for="recHoursInput" title="今日预计运转时长（小时）">时长</label>
             <div class="num-stepper">
@@ -356,7 +361,7 @@
       <div class="rec-split">
         <section class="rec-panel">
           <div class="rec-panel-head">
-            <h3>🌱 今日建议播种清单（放入种子仓库让奇波种）</h3>
+            <h3 id="recPlantTitle">🌱 今日建议播种清单（放入种子仓库让奇波种）</h3>
             <span class="muted-val" id="recPlantSummary">—</span>
           </div>
           <div class="rec-panel-body" id="recPlantList"></div>
@@ -364,7 +369,7 @@
 
         <section class="rec-panel">
           <div class="rec-panel-head">
-            <h3>🍳 今日推荐烹饪清单（照着做）</h3>
+            <h3 id="recCookTitle">🍳 今日推荐烹饪清单（照着做）</h3>
             <span class="muted-val" id="recCookSummary">—</span>
           </div>
           <div class="rec-panel-body" id="recCookList"></div>

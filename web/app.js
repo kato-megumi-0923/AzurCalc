@@ -39,6 +39,7 @@
     craftSpeedPct: 0,
     planHours: 8,
     marketBoosts: {},
+    marketDate: "",
     onlineMarketPrices: {}, // exact itemId -> calculatedPrice from promilia.wiki live sync
     todayMarketTags: [],
     tomorrowMarketTags: [],
@@ -58,6 +59,12 @@
     invGroupFilter: "all",
     invSearch: "",
     recTierMode: "all",
+    recDayMode: "today",
+    todayPlanHours: 8,
+    todayIncludeDailyShop: true,
+    tomorrowPlanHours: 4,
+    tomorrowIncludeDailyShop: false,
+    todayMarketBoostsSnapshot: null,
     recIncludeDailyShop: true,
     recUseStock: true,
     recLimitAux: true,
@@ -1296,9 +1303,27 @@
 
     $("recTotalCoins").textContent = `${fmtNum(plan.totalCoins, 0)} 币`;
     const activeTags = Object.entries(state.marketBoosts).filter(([, m]) => m > 1);
-    $("recSubCoins").textContent = activeTags.length
-      ? `已计入涨价：${activeTags.map(([t, m]) => `${t}×${m}`).join(" ")}`
-      : `按基础行情 1.0× 测算（可点击上方行情标签实时重算）`;
+    const isTomorrow = state.recDayMode === "tomorrow";
+    if (isTomorrow && state.tomorrowMarketTags.length === 0) {
+      $("recSubCoins").textContent = `尚未同步明日预告：点上方「🌐 一键同步今日行情」自动获取明日涨价标签`;
+    } else {
+      $("recSubCoins").textContent = activeTags.length
+        ? `${isTomorrow ? "明日预告涨价" : "已计入涨价"}：${activeTags.map(([t, m]) => `${t}×${m}`).join(" ")}`
+        : `按基础行情 1.0× 测算（可点击上方行情标签实时重算）`;
+    }
+
+    if ($("recPlantTitle")) {
+      $("recPlantTitle").textContent = isTomorrow
+        ? (state.recIncludeDailyShop
+            ? "🌙 明日备料播种清单（含明日限购种子）"
+            : "🌙 明日备料播种清单（仅用现有种子 · 0~4点抢跑）")
+        : "🌱 今日建议播种清单（放入种子仓库让奇波种）";
+    }
+    if ($("recCookTitle")) {
+      $("recCookTitle").textContent = isTomorrow
+        ? "🍳 明日预备烹饪清单（按明日预告测算）"
+        : "🍳 今日推荐烹饪清单（照着做）";
+    }
 
     $("recPlotUsage").textContent = `${fmtNum(plan.usedPlotHours, 1)} / ${fmtNum(plan.budgetPlotHours, 0)} 田·时`;
     $("recPlotPct").textContent = `${pct.toFixed(1)}% 利用率（${totalPlots} 块田 × ${state.planHours}h）`;
@@ -1311,7 +1336,9 @@
     $("recShopBuy").textContent = `${plan.totalShopSeeds.toLocaleString("zh-CN")} 粒`;
     $("recShopCost").textContent = plan.totalShopCost > 0
       ? `至少花 ${plan.totalShopCost.toLocaleString("zh-CN")} 币（日常建议商店全买）`
-      : `现有种子库存已完全够用`;
+      : (isTomorrow && !state.recIncludeDailyShop
+          ? `0~4点商店未刷新，仅用当前种子库存`
+          : `现有种子库存已完全够用`);
 
     // Render left: Planting Allocation List
     const plantEl = $("recPlantList");
@@ -1563,6 +1590,14 @@
     showInvStatus(`识别完成！共扫描 ${imgFiles.length} 张截图（${totalCells} 个格子），成功导入/更新 ${mergedIds.size} 种食材素材（可直接在下方核对微调，或点击「查看库存可做料理」）。`);
   }
 
+  function localTodayStr() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
   function renderTomorrowPreview() {
     const el = $("tomorrowPreview");
     if (!state.tomorrowMarketTags || !state.tomorrowMarketTags.length) {
@@ -1570,7 +1605,11 @@
       return;
     }
     el.hidden = false;
-    $("tomorrowPreviewText").textContent = `明日预告：${state.tomorrowMarketTags.join(" · ")}`;
+    const todayStr = localTodayStr();
+    const dateNote = state.marketDate
+      ? (state.marketDate === todayStr ? `（${state.marketDate}）` : `（${state.marketDate} 旧同步，建议重新同步）`)
+      : "";
+    $("tomorrowPreviewText").textContent = `明日预告${dateNote}：${state.tomorrowMarketTags.join(" · ")}`;
     $("btnApplyTomorrow").textContent = state.usingTomorrowMarket ? "切回今日行情" : "按明日预告测算";
   }
 
@@ -1589,16 +1628,29 @@
       const mult = Number(res.defaultMult) || 1.35;
       state.todayMarketTags = today;
       state.tomorrowMarketTags = tomorrow;
-      state.usingTomorrowMarket = false;
+      state.marketDate = res.date || localTodayStr();
       state.onlineMarketPrices = res.itemPrices || {};
-      state.marketBoosts = {};
-      for (const tag of today) state.marketBoosts[tag] = Number(mult.toFixed(2));
+      const todayBoosts = {};
+      for (const tag of today) todayBoosts[tag] = Number(mult.toFixed(2));
+      state.todayMarketBoostsSnapshot = todayBoosts;
+      if (state.recDayMode === "tomorrow") {
+        state.usingTomorrowMarket = true;
+        state.marketBoosts = {};
+        for (const tag of tomorrow) state.marketBoosts[tag] = 1.35;
+      } else {
+        state.usingTomorrowMarket = false;
+        state.marketBoosts = { ...todayBoosts };
+      }
       renderMarketTags();
       renderTomorrowPreview();
       recomputeAll();
       saveSettings();
       const pctStr = Math.round((mult - 1) * 100);
-      $("marketImportHint").textContent = `已同步 ${res.date || "今日"} 正式行情：${today.join("、") || "无"}（+${pctStr}%，精确售价已应用）`;
+      $("marketImportHint").textContent = state.usingTomorrowMarket
+        ? (tomorrow.length
+            ? `已同步 ${res.date || "今日"} 行情，当前按「明日预告」测算：${tomorrow.join("、")}（×1.35）`
+            : `已同步 ${res.date || "今日"} 行情，但暂无明日预告，当前明日备料按基础价 1.0× 测算`)
+        : `已同步 ${res.date || "今日"} 正式行情：${today.join("、") || "无"}（+${pctStr}%，精确售价已应用）`;
     } catch (err) {
       $("marketImportHint").textContent = `在线同步失败：${err.message || err}（可改用「截图导入行情」）`;
     } finally {
@@ -1624,17 +1676,28 @@
       }
       state.todayMarketTags = today;
       state.tomorrowMarketTags = tomorrow;
-      state.usingTomorrowMarket = false;
+      state.marketDate = localTodayStr();
       state.onlineMarketPrices = {};
-      state.marketBoosts = {};
-      for (const tag of today) {
-        state.marketBoosts[tag] = 1.35;
+      const todayBoosts = {};
+      for (const tag of today) todayBoosts[tag] = 1.35;
+      state.todayMarketBoostsSnapshot = todayBoosts;
+      if (state.recDayMode === "tomorrow") {
+        state.usingTomorrowMarket = true;
+        state.marketBoosts = {};
+        for (const tag of tomorrow) state.marketBoosts[tag] = 1.35;
+      } else {
+        state.usingTomorrowMarket = false;
+        state.marketBoosts = { ...todayBoosts };
       }
       renderMarketTags();
       renderTomorrowPreview();
       recomputeAll();
       saveSettings();
-      $("marketImportHint").textContent = `已截图导入今日行情：${today.join("、") || "无"}（默认 ×1.35，点击标签可调倍率）`;
+      $("marketImportHint").textContent = state.usingTomorrowMarket
+        ? (tomorrow.length
+            ? `已截图导入行情，当前按「明日预告」测算：${tomorrow.join("、")}（×1.35）`
+            : `已截图导入行情，但未识别到明日预告，当前明日备料按基础价 1.0× 测算`)
+        : `已截图导入今日行情：${today.join("、") || "无"}（默认 ×1.35，点击标签可调倍率）`;
     } catch (err) {
       $("marketImportHint").textContent = `行情识别失败：${err.message || err}`;
     }
@@ -1749,7 +1812,12 @@
       techCookTool2: state.techCookTool2,
       homeLevel: state.homeLevel,
       craftSpeedPct: state.craftSpeedPct,
-      marketBoosts: state.marketBoosts,
+      marketBoosts: state.usingTomorrowMarket && state.todayMarketBoostsSnapshot
+        ? state.todayMarketBoostsSnapshot
+        : state.marketBoosts,
+      marketDate: state.marketDate,
+      todayMarketTags: state.todayMarketTags,
+      tomorrowMarketTags: state.tomorrowMarketTags,
       favorites: Array.from(state.favorites),
       inventory: state.inventory,
       recRarities: [
@@ -1791,6 +1859,9 @@
       if (Number.isFinite(loaded.homeLevel) && loaded.homeLevel > 0) state.homeLevel = loaded.homeLevel;
       if (Number.isFinite(loaded.craftSpeedPct)) state.craftSpeedPct = loaded.craftSpeedPct;
       if (loaded.marketBoosts && typeof loaded.marketBoosts === "object") state.marketBoosts = loaded.marketBoosts;
+      if (typeof loaded.marketDate === "string") state.marketDate = loaded.marketDate;
+      if (Array.isArray(loaded.todayMarketTags)) state.todayMarketTags = loaded.todayMarketTags;
+      if (Array.isArray(loaded.tomorrowMarketTags)) state.tomorrowMarketTags = loaded.tomorrowMarketTags;
       if (Array.isArray(loaded.favorites)) state.favorites = new Set(loaded.favorites);
       if (loaded.inventory && typeof loaded.inventory === "object") state.inventory = loaded.inventory;
       if (Array.isArray(loaded.recRarities) && (loaded.recRaritiesSet || loaded.recRarities.length > 0)) {
@@ -1902,8 +1973,76 @@
       saveSettings();
     });
 
+    function switchRecDayMode(mode, { forceMarket = false } = {}) {
+      if (mode !== "today" && mode !== "tomorrow") return;
+      const modeChanged = state.recDayMode !== mode;
+      if (!modeChanged && !forceMarket) return;
+
+      if (modeChanged) {
+        if (state.recDayMode === "today") {
+          state.todayPlanHours = state.planHours;
+          state.todayIncludeDailyShop = state.recIncludeDailyShop;
+        } else {
+          state.tomorrowPlanHours = state.planHours;
+          state.tomorrowIncludeDailyShop = state.recIncludeDailyShop;
+        }
+        state.recDayMode = mode;
+        document.querySelectorAll("#recDayTabs .rec-day-tab").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.day === mode);
+        });
+      }
+
+      if (mode === "tomorrow") {
+        if (modeChanged) {
+          state.planHours = state.tomorrowPlanHours;
+          state.recIncludeDailyShop = state.tomorrowIncludeDailyShop;
+        }
+        if (!state.usingTomorrowMarket) {
+          if (modeChanged) {
+            state.todayMarketBoostsSnapshot = { ...state.marketBoosts };
+          }
+          state.usingTomorrowMarket = true;
+          state.marketBoosts = {};
+          for (const tag of state.tomorrowMarketTags || []) state.marketBoosts[tag] = 1.35;
+          $("marketImportHint").textContent = state.tomorrowMarketTags.length
+            ? `当前按「明日预告」提前测算：${state.tomorrowMarketTags.join("、")}（默认 ×1.35）`
+            : `尚未同步明日预告，当前按基础价 1.0× 测算（点击「🌐 一键同步今日行情」获取明日涨价）`;
+        }
+      } else {
+        if (modeChanged) {
+          state.planHours = state.todayPlanHours;
+          state.recIncludeDailyShop = state.todayIncludeDailyShop;
+        }
+        if (state.usingTomorrowMarket || forceMarket) {
+          state.usingTomorrowMarket = false;
+          if (state.todayMarketBoostsSnapshot) {
+            state.marketBoosts = { ...state.todayMarketBoostsSnapshot };
+          } else {
+            state.marketBoosts = {};
+            for (const tag of state.todayMarketTags || []) state.marketBoosts[tag] = 1.35;
+          }
+          $("marketImportHint").textContent = state.todayMarketTags.length
+            ? `已切回「今日行情」：${state.todayMarketTags.join("、")}（×1.35）`
+            : `已切回「今日行情」`;
+        }
+      }
+
+      $("recHoursInput").value = state.planHours;
+      $("planHoursInput").value = state.planHours;
+      $("chkRecDailyShop").checked = state.recIncludeDailyShop;
+      renderMarketTags();
+      renderTomorrowPreview();
+      recomputeAll();
+    }
+
+    document.querySelectorAll("#recDayTabs .rec-day-tab").forEach(btn => {
+      btn.addEventListener("click", () => switchRecDayMode(btn.dataset.day));
+    });
+
     $("planHoursInput").addEventListener("change", e => {
       state.planHours = Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 8)));
+      if (state.recDayMode === "tomorrow") state.tomorrowPlanHours = state.planHours;
+      else state.todayPlanHours = state.planHours;
       e.target.value = state.planHours;
       $("recHoursInput").value = state.planHours;
       renderCurrentTab();
@@ -1911,6 +2050,8 @@
 
     $("recHoursInput").addEventListener("change", e => {
       state.planHours = Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 8)));
+      if (state.recDayMode === "tomorrow") state.tomorrowPlanHours = state.planHours;
+      else state.todayPlanHours = state.planHours;
       e.target.value = state.planHours;
       $("planHoursInput").value = state.planHours;
       renderCurrentTab();
@@ -1922,6 +2063,8 @@
     });
     $("chkRecDailyShop").addEventListener("change", e => {
       state.recIncludeDailyShop = e.target.checked;
+      if (state.recDayMode === "tomorrow") state.tomorrowIncludeDailyShop = state.recIncludeDailyShop;
+      else state.todayIncludeDailyShop = state.recIncludeDailyShop;
       renderRecommendTab();
     });
     $("chkRecUseStock").addEventListener("change", e => {
@@ -2027,6 +2170,7 @@
       state.marketBoosts = {};
       state.onlineMarketPrices = {};
       state.usingTomorrowMarket = false;
+      $("marketImportHint").textContent = "点击标签切换倍率（1.0× → 1.35× → 1.5× → 2.0×）";
       renderMarketTags();
       renderTomorrowPreview();
       recomputeAll();
@@ -2056,17 +2200,7 @@
     });
 
     $("btnApplyTomorrow").addEventListener("click", () => {
-      state.usingTomorrowMarket = !state.usingTomorrowMarket;
-      const targetTags = state.usingTomorrowMarket ? state.tomorrowMarketTags : state.todayMarketTags;
-      state.marketBoosts = {};
-      for (const tag of targetTags || []) state.marketBoosts[tag] = 1.35;
-      renderMarketTags();
-      renderTomorrowPreview();
-      recomputeAll();
-      saveSettings();
-      $("marketImportHint").textContent = state.usingTomorrowMarket
-        ? `当前按「明日预告」提前测算：${targetTags.join("、")}（默认 ×1.35）`
-        : `已切回「今日行情」：${targetTags.join("、")}（×1.35）`;
+      switchRecDayMode(state.usingTomorrowMarket ? "today" : "tomorrow", { forceMarket: true });
     });
 
     $("btnResetParams").addEventListener("click", () => {
@@ -2084,7 +2218,26 @@
       state.techCookTool2 = false;
       state.craftSpeedPct = 0;
       state.marketBoosts = {};
+      state.marketDate = "";
+      state.todayMarketTags = [];
+      state.tomorrowMarketTags = [];
+      state.todayMarketBoostsSnapshot = null;
+      state.usingTomorrowMarket = false;
       state.onlineMarketPrices = {};
+      state.recDayMode = "today";
+      state.todayPlanHours = 8;
+      state.todayIncludeDailyShop = true;
+      state.tomorrowPlanHours = 4;
+      state.tomorrowIncludeDailyShop = false;
+      state.planHours = 8;
+      state.recIncludeDailyShop = true;
+      document.querySelectorAll("#recDayTabs .rec-day-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.day === "today");
+      });
+      $("recHoursInput").value = state.planHours;
+      $("planHoursInput").value = state.planHours;
+      $("chkRecDailyShop").checked = state.recIncludeDailyShop;
+      $("marketImportHint").textContent = "点击标签切换倍率（1.0× → 1.35× → 1.5× → 2.0×）";
       syncControlUi();
       renderMarketTags();
       renderTomorrowPreview();
@@ -2237,6 +2390,7 @@
     $("dataVersion").textContent = `蓝色星原：旅谣 · ${rawData.version} · 共 ${rawData.counts.foods} 料理 / ${rawData.counts.seeds} 种子`;
     await loadSettings();
     renderMarketTags();
+    renderTomorrowPreview();
     recomputeAll();
     requestAnimationFrame(() => updateTabIndicator(true));
   }

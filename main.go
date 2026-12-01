@@ -37,6 +37,9 @@ type UserSettings struct {
 	HomeLevel       int                `json:"homeLevel"`
 	CraftSpeedPct   float64            `json:"craftSpeedPct"`
 	MarketBoosts    map[string]float64 `json:"marketBoosts"`
+	MarketDate      string             `json:"marketDate,omitempty"`
+	TodayMarketTags []string           `json:"todayMarketTags,omitempty"`
+	TomorrowTags    []string           `json:"tomorrowMarketTags,omitempty"`
 	Favorites       []string           `json:"favorites"`
 	Inventory       map[string]int     `json:"inventory"`
 	RecRarities     []string           `json:"recRarities"`

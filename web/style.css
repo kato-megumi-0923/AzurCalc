@@ -970,6 +970,36 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 .rec-rarity-gold input { accent-color: #c6861e; }
 .rec-boost-only span { color: #b45309; font-weight: 600; }
 .rec-boost-only input { accent-color: #d97706; }
+.rec-day-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: #e6ece2;
+  padding: 2px;
+  border-radius: 9px;
+  gap: 2px;
+}
+.rec-day-tab {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  white-space: nowrap;
+}
+.rec-day-tab:hover { color: var(--ink); }
+.rec-day-tab.active {
+  background: var(--paper);
+  color: var(--forest);
+  box-shadow: 0 1px 4px rgba(32, 51, 46, 0.12);
+}
+.rec-day-tab[data-day="tomorrow"].active {
+  color: #6d28d9;
+  background: #f8f5ff;
+}
 .rec-meta-row {
   display: flex;
   flex-wrap: wrap;
