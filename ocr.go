@@ -858,6 +858,9 @@ func (InventoryService) RecognizeImage(dataURL string) (RecognizeResult, error) 
 			// Seed bags in backpack or Seed Warehouse bottom bar (may be tightly cropped or high-res)
 			minNCC = 0.48
 			maxL1 = 0.17
+		} else if tpl != nil && l1 <= 0.095 {
+			// Pale / low-contrast icons (e.g. 新鲜的兽肉, 新鲜的禽肉, 新鲜的蛋) have very small RGB L1 error
+			minNCC = 0.58
 		}
 		if tpl == nil || ncc < minNCC || l1 > maxL1 {
 			continue

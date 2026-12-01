@@ -20,7 +20,6 @@ func TestLocalOriginalPNGs(t *testing.T) {
 		"SnowShot_2026-12-01_20-37-16.png",
 	}
 	svc := InventoryService{}
-	pack, _ := loadOCRTemplates()
 	for _, name := range files {
 		p := filepath.Join(dir, name)
 		raw, err := os.ReadFile(p)
@@ -37,17 +36,13 @@ func TestLocalOriginalPNGs(t *testing.T) {
 		for _, it := range res.Items {
 			t.Logf("  R%dC%d: %s (★%d) ×%d  conf=%.3f", it.Row, it.Col, it.Name, it.Grade, it.Qty, it.Confidence)
 		}
-		if name == "种子1.png" && len(res.Items) < 8 {
-			rgb := toRGBImg(img)
-			for _, c := range detectBackpackGrid(rgb) {
-				tpl, ncc, l1 := matchCellIcon(rgb, c, pack)
-				qty := recognizeCellNumber(rgb, c, pack)
-				g := countCellDiamonds(rgb, c)
-				nm := ""
-				if tpl != nil && len(tpl.Items) > 0 {
-					nm = tpl.Items[0].Name
-				}
-				t.Logf("  [DBG 种子1] R%dC%d box=[%d,%d,%d,%d..%d] best=%s ncc=%.3f l1=%.3f ★=%d qty=%d", c.row, c.col, c.cx0, c.cy0, c.cx1, c.by0, c.by1, nm, ncc, l1, g, qty)
+		if name == "SnowShot_2026-12-01_20-37-06.png" {
+			found := map[string]int{}
+			for _, it := range res.Items {
+				found[it.Name] = it.Qty
+			}
+			if found["新鲜的兽肉"] != 1020 || found["新鲜的禽肉"] != 1464 {
+				t.Fatalf("expected 新鲜的兽肉=1020 and 新鲜的禽肉=1464, got 兽肉=%d 禽肉=%d", found["新鲜的兽肉"], found["新鲜的禽肉"])
 			}
 		}
 	}
