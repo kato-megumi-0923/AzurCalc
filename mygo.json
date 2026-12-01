@@ -1,0 +1,11 @@
+{
+  "name": "AzurCalc",
+  "slug": "azur-calc",
+  "identifier": "com.mygo.azurcalc",
+  "version": "1.0.0",
+  "icon": "web/icons/app.png",
+  "out": "build/mygo",
+  "windows": {
+    "displayName": "星原计算器"
+  }
+}

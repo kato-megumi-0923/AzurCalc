@@ -1,0 +1,5 @@
+.icon_cache/
+build/
+__pycache__/
+*.exe
+*.pyc

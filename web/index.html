@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星原计算器 · AzurCalc</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="shell">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="./icons/app.png" alt="图标" />
+        <div>
+          <div class="brand-title">星原计算器 <small class="muted-val" style="font-weight:600">AzurCalc</small></div>
+          <div class="brand-sub" id="dataVersion">蓝色星原：旅谣 · 数据加载中...</div>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="foods" role="tab" aria-selected="true">料理收益排行</button>
+        <button class="tab" data-tab="crops" role="tab" aria-selected="false">作物与种子效率</button>
+        <button class="tab" data-tab="market" role="tab" aria-selected="false">今日行商方案</button>
+        <button class="tab" data-tab="recommend" role="tab" aria-selected="false">推荐种植方案</button>
+        <button class="tab" data-tab="inventory" role="tab" aria-selected="false">
+          我的库存 <span class="tab-badge" id="invTabBadge" hidden>0</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <button class="btn-primary-sm" id="btnQuickImport" title="拖拽、选图或 Ctrl+V 导入背包截图">导入背包截图</button>
+        <button class="btn-ghost" id="btnResetParams" title="恢复默认家园参数">重置参数</button>
+      </div>
+    </header>
+
+    <!-- 全局家园参数控制区 -->
+    <section class="control-deck">
+      <div class="deck-row">
+        <div class="param-group">
+          <label class="param-label" for="normalPlotsInput">常规田 <small class="tag-mult">×1.0</small></label>
+          <div class="num-stepper">
+            <button type="button" data-step="-1" data-target="normalPlotsInput">−</button>
+            <input id="normalPlotsInput" type="number" min="0" max="200" value="12" />
+            <button type="button" data-step="1" data-target="normalPlotsInput">+</button>
+            <span class="unit">块</span>
+          </div>
+        </div>
+
+        <div class="param-group">
+          <label class="param-label" for="fertilePlotsInput">良田 <small class="tag-mult fertile">×1.25</small></label>
+          <div class="num-stepper">
+            <button type="button" data-step="-1" data-target="fertilePlotsInput">−</button>
+            <input id="fertilePlotsInput" type="number" min="0" max="200" value="0" />
+            <button type="button" data-step="1" data-target="fertilePlotsInput">+</button>
+            <span class="unit">块</span>
+          </div>
+          <span class="eff-plots-badge" id="effPlotsBadge" title="按支持良田的作物折算后的等效总田数">等效 12.0 块</span>
+        </div>
+
+        <div class="param-group">
+          <label class="param-label">奇波与科技</label>
+          <button type="button" class="btn-kibo-cfg" id="btnOpenKiboModal" title="配置奇波先锋/浇水/免耗种，以及农具改良、土壤活性化、料理达人等家园科技">
+            <span id="kiboSummaryText">提速 +0%</span>
+            <span class="cfg-gear">⚙</span>
+          </button>
+        </div>
+
+        <div class="param-group">
+          <label class="param-label" for="craftSpeedNum">奇波加工加速</label>
+          <div class="slider-wrap">
+            <input id="craftSpeedInput" type="range" min="0" max="100" step="1" value="0" />
+            <div class="pct-input-wrap">
+              <input id="craftSpeedNum" type="number" min="0" max="200" step="1" value="0" />
+              <span>%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="param-summary" id="globalKpi">
+          <span class="kpi-label">最优单田时薪</span>
+          <strong class="kpi-value" id="kpiTopPerPlot">—</strong>
+          <span class="kpi-sub" id="kpiTopName">加载中</span>
+        </div>
+      </div>
+
+      <!-- 行商行情快捷条 -->
+      <div class="market-bar" id="marketBarDrop">
+        <input type="file" id="marketFileInput" accept="image/png,image/jpeg,image/webp" hidden />
+        <div class="market-head">
+          <span class="param-label">行商行情涨价</span>
+          <button type="button" class="btn-market-sync" id="btnSyncMarket" title="从星原档案室实时同步今日收购行情与明日预告">🌐 一键同步今日行情</button>
+          <button type="button" class="btn-market-import" id="btnImportMarket" title="选择或拖入游戏内「财报/行商手记」截图，离线识别今日行情与明日预告">📷 截图导入行情</button>
+          <span class="market-hint" id="marketImportHint">点击标签切换倍率（1.0× → 1.35× → 1.5× → 2.0×）</span>
+          <span class="tomorrow-pill" id="tomorrowPreview" hidden>
+            <span id="tomorrowPreviewText">明日预告：—</span>
+            <button type="button" class="btn-tomorrow-switch" id="btnApplyTomorrow">按明日预告测算</button>
+          </span>
+          <button type="button" class="btn-link" id="btnClearMarket" style="margin-left:auto">清空行情</button>
+        </div>
+        <div class="market-tags" id="marketTagBar"></div>
+      </div>
+    </section>
+
+    <!-- Tab 1: 料理收益排行 -->
+    <main class="view-pane active" id="view-foods">
+      <div class="toolbar">
+        <div class="filter-chips">
+          <select id="tierFilter" title="按品质档位筛选">
+            <option value="all">全部品质档位</option>
+            <option value="1" selected>普通 · 1星</option>
+            <option value="2">优质 · 2星</option>
+            <option value="3">卓越 · 3星</option>
+            <option value="4">完美 · 4星</option>
+            <option value="5">臻品 · 5星</option>
+          </select>
+
+          <select id="categoryFilter" title="按料理分类筛选">
+            <option value="all">全部分类</option>
+            <option value="战斗">战斗料理</option>
+            <option value="生存">生存料理</option>
+            <option value="饱腹">饱腹料理</option>
+          </select>
+
+          <select id="scopeFilter" title="按原料范围筛选">
+            <option value="all">全部可烹饪料理</option>
+            <option value="craftableNow">仅当前库存可做</option>
+            <option value="pureFarm">仅纯种植链料理</option>
+            <option value="boosted">仅当前涨价料理</option>
+            <option value="favorites">仅收藏料理</option>
+          </select>
+
+          <select id="sortSelect" title="排序指标">
+            <option value="coinsPerPlotHour">按 单块田时薪 排序</option>
+            <option value="inventoryValue">按 库存可变现总额 排序</option>
+            <option value="inventoryCraftable">按 库存可做份数 排序</option>
+            <option value="effectivePrice">按 单份售价 排序</option>
+            <option value="valueMultiplier">按 加工增值倍数 排序</option>
+            <option value="coinsPerCookHour">按 烹饪台时薪 排序</option>
+            <option value="satietyPerPlotHour">按 奇波饱腹效率 排序</option>
+          </select>
+        </div>
+
+        <div class="search-box">
+          <input id="foodSearch" type="search" placeholder="搜索料理名、原料或行情标签..." />
+        </div>
+      </div>
+
+      <div class="split-layout">
+        <!-- 左侧列表 -->
+        <div class="table-card">
+          <div class="table-meta">
+            <span id="foodCountText">共 0 道料理</span>
+            <span class="meta-tip">点击任意料理查看完整生产链与产能规划</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width:34px"></th>
+                  <th>料理名称</th>
+                  <th class="num">单份售价</th>
+                  <th class="num">田地占用</th>
+                  <th class="num highlight-col">单块田时薪</th>
+                  <th class="num">全部田时薪</th>
+                  <th class="num">库存可做</th>
+                  <th class="num">加工增值</th>
+                </tr>
+              </thead>
+              <tbody id="foodTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 右侧生产链与算盘 -->
+        <aside class="detail-panel" id="detailPanel">
+          <div class="detail-empty" id="detailEmpty">
+            <div class="empty-icon">✦</div>
+            <p>点击左侧任意料理</p>
+            <span>展开完整「作物 → 半成品 → 料理」生产链与产能计算</span>
+          </div>
+          <div class="detail-body" id="detailBody" hidden></div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- Tab 2: 作物与种子效率 -->
+    <main class="view-pane" id="view-crops">
+      <div class="toolbar">
+        <div class="filter-chips">
+          <select id="cropStarFilter">
+            <option value="all">全部作物星级</option>
+            <option value="1" selected>普通 · 1星种子</option>
+            <option value="2">优质 · 2星种子</option>
+            <option value="3">卓越 · 3星种子</option>
+            <option value="4">完美 · 4星种子</option>
+            <option value="5">臻品 · 5星种子</option>
+          </select>
+
+          <select id="cropFieldFilter">
+            <option value="all">全部适用田地</option>
+            <option value="旱田">旱田</option>
+            <option value="水田">水田</option>
+            <option value="良田">良田</option>
+          </select>
+
+          <select id="cropSortSelect">
+            <option value="bestDishPerPlotHour">按 加工后最高时薪 排序</option>
+            <option value="directPerPlotHour">按 直卖单田时薪 排序</option>
+            <option value="growMinutes">按 生长时长(短→长) 排序</option>
+            <option value="directPrice">按 单株直卖价 排序</option>
+          </select>
+        </div>
+
+        <div class="search-box">
+          <input id="cropSearch" type="search" placeholder="搜索作物或种子名称..." />
+        </div>
+      </div>
+
+      <div class="table-card full-card">
+        <div class="table-meta">
+          <span id="cropCountText">共 0 种种子</span>
+          <span class="meta-tip">展示直接卖作物 vs 加工成最佳料理的单位农田时薪对比</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>种子 / 收获作物</th>
+                <th>适用田地</th>
+                <th class="num">生长时长</th>
+                <th class="num">均产/块田</th>
+                <th class="num">直卖单价</th>
+                <th class="num">直卖时薪/田</th>
+                <th>日限购 / 瓶颈</th>
+                <th>最佳加工料理推荐</th>
+                <th class="num highlight-col">加工最高时薪/田</th>
+                <th class="num">加工倍率</th>
+              </tr>
+            </thead>
+            <tbody id="cropTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- Tab 3: 今日行商方案 -->
+    <main class="view-pane" id="view-market">
+      <div class="market-plan-head">
+        <div>
+          <h2>今日行商最优种植与加工方案</h2>
+          <p id="marketPlanDesc">在上方勾选今日「行商手记」中涨价的标签和倍率，下方将自动对比直卖作物、半成品与成品料理的每小时收益。</p>
+        </div>
+        <div class="plan-horizon">
+          <label for="planHoursInput">预计每日收菜时长</label>
+          <div class="num-stepper">
+            <button type="button" data-step="-1" data-target="planHoursInput">−</button>
+            <input id="planHoursInput" type="number" min="1" max="24" value="8" />
+            <button type="button" data-step="1" data-target="planHoursInput">+</button>
+            <span class="unit">小时</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="plan-grid" id="marketPlanGrid"></div>
+    </main>
+
+    <!-- Tab 4: 推荐种植方案（全局最优算法） -->
+    <main class="view-pane" id="view-recommend">
+      <div class="rec-controls">
+        <div class="rec-ctrl-left">
+          <div class="param-group">
+            <label class="param-label" for="recHoursInput">今日运转时长</label>
+            <div class="num-stepper">
+              <button type="button" data-step="-1" data-target="recHoursInput">−</button>
+              <input id="recHoursInput" type="number" min="1" max="24" value="8" />
+              <button type="button" data-step="1" data-target="recHoursInput">+</button>
+              <span class="unit">小时</span>
+            </div>
+          </div>
+
+          <select id="recTierMode" title="参与优化的料理品质档位">
+            <option value="all" selected>全部 1~5星 联合最优</option>
+            <option value="1">仅 普通 · 1星</option>
+            <option value="1-2">仅 1~2星（普通+优质）</option>
+            <option value="2">仅 优质 · 2星</option>
+            <option value="3">仅 卓越 · 3星</option>
+          </select>
+
+          <label class="rec-check">
+            <input type="checkbox" id="chkRecDailyShop" checked />
+            <span>计入商店每日限购种子</span>
+            <button type="button" class="info-bang-btn" data-open-seed-modal="1" title="查看所有种子每日限购数量">!</button>
+          </label>
+
+          <label class="rec-check">
+            <input type="checkbox" id="chkRecUseStock" checked />
+            <span>优先利用已有作物/半成品库存</span>
+          </label>
+
+          <label class="rec-check">
+            <input type="checkbox" id="chkRecLimitAux" checked />
+            <span>辅助料受库存限制</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 4 格总览 KPI -->
+      <div class="rec-kpi-row">
+        <div class="rec-kpi gold">
+          <span>预计今日总收益</span>
+          <strong id="recTotalCoins">0 币</strong>
+          <small id="recSubCoins">含库存变现与新种产出</small>
+        </div>
+        <div class="rec-kpi primary">
+          <span>农田算力利用</span>
+          <strong id="recPlotUsage">0 / 0 田·时</strong>
+          <small id="recPlotPct">0% 利用率</small>
+        </div>
+        <div class="rec-kpi">
+          <span>今日推荐烹饪</span>
+          <strong id="recDishCount">0 份</strong>
+          <small id="recDishTypes">共 0 道料理</small>
+        </div>
+        <div class="rec-kpi">
+          <span>商店补买种子</span>
+          <strong id="recShopBuy">0 粒</strong>
+          <small id="recShopCost">预计花费 0 币</small>
+        </div>
+      </div>
+
+      <!-- 主双栏：左侧种植分配 + 右侧烹饪清单 -->
+      <div class="rec-split">
+        <section class="rec-panel">
+          <div class="rec-panel-head">
+            <h3>🌱 今日建议播种清单（放入种子仓库让奇波种）</h3>
+            <span class="muted-val" id="recPlantSummary">—</span>
+          </div>
+          <div class="rec-panel-body" id="recPlantList"></div>
+        </section>
+
+        <section class="rec-panel">
+          <div class="rec-panel-head">
+            <h3>🍳 今日推荐烹饪清单（照着做）</h3>
+            <span class="muted-val" id="recCookSummary">—</span>
+          </div>
+          <div class="rec-panel-body" id="recCookList"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Tab 5: 我的库存（截图自动识别导入） -->
+    <main class="view-pane" id="view-inventory">
+      <div class="inv-top">
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <input type="file" id="invFileInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <div class="dropzone-icon">📷</div>
+          <div class="dropzone-copy">
+            <strong>拖入游戏背包截图 / 点击选择图片 / 直接按 Ctrl+V 粘贴截图</strong>
+            <span>纯本地离线识别，自动切格、匹配食材图标、识别 1~5 档品质星级与数量；支持一次导入多页滚动截图（重叠行自动去重覆盖）。</span>
+          </div>
+          <button type="button" class="btn-primary-sm" id="btnChooseFiles">选择截图文件</button>
+        </div>
+
+        <div class="inv-summary-card">
+          <div class="inv-stat">
+            <span>已录入素材</span>
+            <strong id="invItemCount">0 种</strong>
+          </div>
+          <div class="inv-stat">
+            <span>原料直卖估值</span>
+            <strong id="invDirectValue">0 币</strong>
+          </div>
+          <div class="inv-actions">
+            <button type="button" class="btn-primary-sm" id="btnJumpCraftable">查看库存可做料理 →</button>
+            <button type="button" class="btn-ghost" id="btnClearInventory">清空库存</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="inv-status-bar" id="invStatusBar" hidden></div>
+
+      <div class="toolbar">
+        <div class="filter-chips">
+          <select id="invGroupFilter">
+            <option value="all">全部已录入素材</option>
+            <option value="seed">仅种子</option>
+            <option value="crop">仅农作物</option>
+            <option value="semi">仅料理半成品</option>
+            <option value="aux">仅肉蛋奶/调料/采集</option>
+            <option value="material">仅矿石/木材/建材等工业素材</option>
+          </select>
+          <select id="invAddSelect">
+            <option value="">＋ 手动补录单个素材...</option>
+          </select>
+        </div>
+        <div class="search-box">
+          <input id="invSearch" type="search" placeholder="搜索库存素材名称..." />
+        </div>
+      </div>
+
+      <div class="inv-grid-wrap">
+        <div class="inv-empty" id="invEmpty">
+          <div class="empty-icon">🧺</div>
+          <p>还没有导入任何库存素材</p>
+          <span>在游戏里打开背包素材页，用 <b>Win + Shift + S</b> 截图后直接在本窗口按 <b>Ctrl + V</b>，或把多张截图拖进上方区域即可自动识别。</span>
+        </div>
+        <div class="inv-grid" id="invGrid"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 奇波耕作特效 & 家园科技配置弹窗 -->
+  <div class="modal-backdrop" id="kiboModal" hidden>
+    <div class="modal-dialog modal-sm" role="dialog" aria-modal="true" aria-labelledby="kiboModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="kiboModalTitle">奇波特效 & 农牧烹饪科技</h3>
+          <p class="modal-sub">公式：成熟时间 = 基础时间 × (1 − 种植先锋 − 浇水先锋) × (1 − 农具改良) ÷ (1 + 浇水速度)</p>
+        </div>
+        <button type="button" class="modal-close" id="btnCloseKiboModal" title="关闭">✕</button>
+      </div>
+      <div class="modal-body kibo-form">
+        <div class="kibo-row">
+          <label>种植先锋（播种缩短成熟时间）</label>
+          <div class="segmented" id="plantPioneerSeg">
+            <button type="button" data-val="0" class="active">无</button>
+            <button type="button" data-val="3">I (-3%)</button>
+            <button type="button" data-val="5">II (-5%)</button>
+            <button type="button" data-val="10">III (-10%)</button>
+          </div>
+        </div>
+
+        <div class="kibo-row">
+          <label>浇水先锋（浇灌缩短成熟时间）</label>
+          <div class="segmented" id="waterPioneerSeg">
+            <button type="button" data-val="0" class="active">无</button>
+            <button type="button" data-val="3">I (-3%)</button>
+            <button type="button" data-val="5">II (-5%)</button>
+            <button type="button" data-val="10">III (-10%)</button>
+          </div>
+        </div>
+
+        <div class="kibo-row">
+          <label for="waterSpeedNum">浇水工种生长速度提升</label>
+          <div class="slider-wrap">
+            <input id="waterSpeedInput" type="range" min="0" max="100" step="1" value="0" />
+            <div class="pct-input-wrap">
+              <input id="waterSpeedNum" type="number" min="0" max="200" step="1" value="0" />
+              <span>%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="kibo-row">
+          <label for="seedSaveNum">耕作播种不消耗种子概率</label>
+          <div class="slider-wrap">
+            <input id="seedSaveInput" type="range" min="0" max="50" step="1" value="0" />
+            <div class="pct-input-wrap">
+              <input id="seedSaveNum" type="number" min="0" max="80" step="1" value="0" />
+              <span>%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="calib-box" style="background:#f8faf4;border-color:var(--line)">
+          <div class="kibo-row" style="margin-bottom:4px">
+            <div class="calib-title">🏛️ 家园农牧与烹饪科技</div>
+            <div class="level-preset-bar">
+              <label for="homeLevelInput" class="muted-val">星识/家园等级</label>
+              <div class="num-stepper">
+                <button type="button" data-step="-5" data-target="homeLevelInput">−</button>
+                <input id="homeLevelInput" type="number" min="1" max="100" value="40" />
+                <button type="button" data-step="5" data-target="homeLevelInput">+</button>
+                <span class="unit">级</span>
+              </div>
+              <button type="button" class="btn-link" id="btnApplyLevelPreset" title="根据当前等级自动勾选已解锁科技">按等级预设</button>
+            </div>
+          </div>
+          <div class="rec-ctrl-left" style="gap:8px 14px">
+            <label class="rec-check"><input type="checkbox" id="chkTechTool1" /><span>农具改良 I（Lv.40 · 成熟 -5%）</span></label>
+            <label class="rec-check"><input type="checkbox" id="chkTechTool2" /><span>农具改良 II（Lv.60 · 成熟 -5%）</span></label>
+            <label class="rec-check"><input type="checkbox" id="chkTechCookMaster" /><span>料理达人（Lv.40 · 10% 额外+1成品）</span></label>
+            <label class="rec-check"><input type="checkbox" id="chkTechCookTool1" /><span>炊具改良 I（Lv.25 · 烹饪 +10%）</span></label>
+            <label class="rec-check"><input type="checkbox" id="chkTechCookTool2" /><span>炊具改良 II（Lv.60 · 烹饪 +10%）</span></label>
+          </div>
+          <div class="soil-box">
+            <div class="kibo-row">
+              <label>土壤活性化</label>
+              <div class="segmented" id="techSoilSeg">
+                <button type="button" data-val="0" class="active">未激活</button>
+                <button type="button" data-val="1">I（10% +1个）</button>
+                <button type="button" data-val="2">II（10% +2个）</button>
+              </div>
+            </div>
+            <div class="muted-val" id="soilDescText" style="margin-top:4px">未激活：按基础产量计算。</div>
+          </div>
+        </div>
+
+        <div class="calib-box">
+          <div class="calib-title">🎯 按游戏内实测倒计时一键校准</div>
+          <div class="calib-row">
+            <select id="calibCropSelect">
+              <option value="90" selected>派派（基础 90 分）</option>
+              <option value="60">新月薯（基础 60 分）</option>
+              <option value="15">金麦（基础 15 分）</option>
+              <option value="45">红茄（基础 45 分）</option>
+              <option value="30">丰盈玉米（基础 30 分）</option>
+            </select>
+            <span>实测</span>
+            <input id="calibActualMin" type="number" min="1" max="300" step="0.5" placeholder="如 62.5" />
+            <span>分钟</span>
+            <button type="button" class="btn-primary-sm" id="btnApplyCalib">一键校准</button>
+          </div>
+          <div class="calib-result" id="kiboEffectivePreview">当前等效成熟耗时系数：100%（派派 90.0 分 / 金麦 15.0 分）</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 种子每日限购全表弹窗 -->
+  <div class="modal-backdrop" id="seedLimitModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="seedLimitModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="seedLimitModalTitle">栗栗花商店 · 种子每日限购数量</h3>
+          <p class="modal-sub">商店仅出售 1 星普通种子（每日刷新）；2~5 星高星种子通过种植收获概率返还/升级获得。</p>
+        </div>
+        <button type="button" class="modal-close" id="btnCloseSeedModal" title="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>种子名称</th>
+              <th class="num">每包粒数</th>
+              <th class="num">日限购包数</th>
+              <th class="num highlight-col">每日可买总量</th>
+              <th class="num">每包价格</th>
+              <th class="num">当前库存</th>
+              <th>解锁条件</th>
+            </tr>
+          </thead>
+          <tbody id="seedLimitTableBody"></tbody>
+        </table>
+        <div class="modal-note" id="seedTreeLimitNote"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
